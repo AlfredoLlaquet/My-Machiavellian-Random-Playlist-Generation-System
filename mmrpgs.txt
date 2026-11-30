@@ -14,8 +14,10 @@ Read this document before changing the project. Keep it current in the
 same change as any contract, design decision, build step, storage format
 or maintenance rule it describes. Keep README.md current when the
 installation process, behavior, controls or developer workflow changes.
-AGENTS.md directs maintainers here. Use the installers to explain the
-individual tools and README.md to explain the whole system to people.
+AGENTS.md directs maintainers to BETTER_AGENTS.md, which holds the
+change history, decisions and file map and points here for technical
+rules. Use the installers to explain the individual tools and README.md
+to explain the whole system to people.
 
 These tools manage real accounts. Preserve the target of each write,
 account scoping, cancellation semantics, recovery records, and meaning

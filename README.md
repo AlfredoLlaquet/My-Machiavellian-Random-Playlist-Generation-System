@@ -2,9 +2,42 @@
 
 Created and directed by **Alfredo Llaquet-Alsina**. Implemented by **ChatGPT**.
 
-Alfredo Llaquet-Alsina built his YouTube Music collection across a series of numbered playlists. He wanted to enter an artist's name, add the recordings he was missing, then draw a fresh listening playlist from the entire collection. **Add Songs** and **Random Songs** do those two jobs. Five companion bookmarklets count artists, remove duplicate entries, like unrated songs, sample a regular YouTube playlist, and copy videos between playlists.
+Alfredo Llaquet-Alsina used to rotate through 20 numbered YouTube Music playlists, shuffling a different one each day while he wrote. That was the starting point for *My Machiavellian Random-Playlist-Generation System* (MMRPGS). Its two original Firefox bookmarklets work together. **Add Songs** imports missing tracks by the artists he chooses. **Random Songs** draws a new listening playlist from the whole collection.
 
-Each tool has its own self-contained Firefox installer. Install the ones you use. A click on the bookmark opens its controls on the corresponding YouTube site, using the account already selected in that tab.
+By Crumb 3206, Alfredo had collected more than a million distinct tracks across 223 playlists. In Crumb 3589 he recorded **1,372,422 distinct tracks across 278 playlists**. At 120 tracks a day, he calculated that hearing them all once would take about 31 years and four months. Over 30 days he listened to one 2,000-song draw in order while he wrote. It had at most four tracks per artist, and most of the songs were new to him.
+
+Alfredo collects recordings by artists he has loved for years, explores his favorite genres in depth, and asks ChatGPT to recommend artists in genres he knows less well. His favorites include big band jazz, technical death metal, bluegrass, and ambient black metal. One playlist went straight from “The Girl from Ipanema,” performed by Stan Getz, João Gilberto, and Astrud Gilberto, to Ulcerate’s “Smash the Deceitful.” He heard Elder and 50 Cent for the first time this way, and rediscovered Youssou N’Dour decades after seeing him in Barcelona. He calls the result “a sort of musical crumbs for my private delight.”
+
+Five companion bookmarklets count artists, remove duplicate entries, like unrated songs, sample a regular YouTube playlist, and copy videos between playlists. Each of the seven tools has its own self-contained [Firefox installer](#choose-an-installer) and uses the account selected in the open tab.
+
+**The system and the collection in the Crumb Reader**
+
+- [Crumb 2318: Complexity](https://www.thecrumbs.org/Reader/?crumb=2318)
+- [Crumb 2320: AI-Induced Happiness](https://www.thecrumbs.org/Reader/?crumb=2320)
+- [Crumb 2324: A Cole Deluge](https://www.thecrumbs.org/Reader/?crumb=2324)
+- [Crumb 2326: The Power of FreeBSD Virtual Memory](https://www.thecrumbs.org/Reader/?crumb=2326)
+- [Crumb 2336: Sinatraddon](https://www.thecrumbs.org/Reader/?crumb=2336)
+- [Crumb 2405: Hurricane Ella](https://www.thecrumbs.org/Reader/?crumb=2405)
+- [Crumb 2966: Biobit #2](https://www.thecrumbs.org/Reader/?crumb=2966)
+- [Crumb 3033: Musicalité #1](https://www.thecrumbs.org/Reader/?crumb=3033)
+- [Crumb 3035: Interpressault #3, Confession #37](https://www.thecrumbs.org/Reader/?crumb=3035)
+- [Crumb 3048: Interjection #4](https://www.thecrumbs.org/Reader/?crumb=3048)
+- [Crumb 3206: Some Figures About My Machiavellian Random-Playlist-Generation System](https://www.thecrumbs.org/Reader/?crumb=3206)
+- [Crumb 3240: Onslaught #84](https://www.thecrumbs.org/Reader/?crumb=3240)
+- [Crumb 3247: Musicalité #3](https://www.thecrumbs.org/Reader/?crumb=3247)
+- [Crumb 3430: Christmas Music](https://www.thecrumbs.org/Reader/?crumb=3430)
+- [Crumb 3546: Biobit #14](https://www.thecrumbs.org/Reader/?crumb=3546)
+- [Crumb 3558: Sharing with the Void](https://www.thecrumbs.org/Reader/?crumb=3558)
+- [Crumb 3581: Haiku #217](https://www.thecrumbs.org/Reader/?crumb=3581)
+- [Crumb 3582: Confession #49](https://www.thecrumbs.org/Reader/?crumb=3582)
+- [Crumb 3583: Machiavellianism](https://www.thecrumbs.org/Reader/?crumb=3583)
+- [Crumb 3589: 1,372,422](https://www.thecrumbs.org/Reader/?crumb=3589)
+- [Crumb 3590: A Disappointing Figure](https://www.thecrumbs.org/Reader/?crumb=3590)
+- [Crumb 3618: I’m a Very Fortunate Fellow](https://www.thecrumbs.org/Reader/?crumb=3618)
+- [Crumb 3621: Musicalité #7](https://www.thecrumbs.org/Reader/?crumb=3621)
+- [Crumb 3622: Musicalité #8](https://www.thecrumbs.org/Reader/?crumb=3622)
+- [Crumb 3631: The Real Magnitude of MMRPGS](https://www.thecrumbs.org/Reader/?crumb=3631)
+- [Crumb 3637: Musicalité #9](https://www.thecrumbs.org/Reader/?crumb=3637)
 
 ## Choose an installer
 
