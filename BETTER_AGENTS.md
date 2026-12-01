@@ -30,6 +30,7 @@ In this file, the assistant must maintain the change history, record the decisio
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | Directs every repository modification to this guide. |
 | [BETTER_AGENTS.md](BETTER_AGENTS.md) | Records working directives, decisions, change history, and the tracked file map. |
+| [IMPROVEMENTS.md](IMPROVEMENTS.md) | Documents improvements to include in future versions. |
 | [README.md](README.md) | Introduces Alfredo’s collection and its literary sources, then covers Firefox installation, the seven tools, recovery, and the build. |
 | [mmrpgs.txt](mmrpgs.txt) | Defines technical behavior and maintenance rules for all seven tools, including write targets, storage, recovery, testing, and release checks. |
 | [LICENSE](LICENSE) | Contains the Unlicense dedication and terms used for the software. |
