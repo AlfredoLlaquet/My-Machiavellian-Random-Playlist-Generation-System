@@ -2,17 +2,23 @@ In this file, the agents must maintain the change history, record the decisions 
 
 # Maintaining My Machiavellian Random-Playlist-Generation System
 
-## Verification in progress
+## Current working rules
 
-The first FreeBSD 15.1 run passed the Node.js 24 and Python 3.11 tests. Firefox 162.0.2 installed the temporary test copy, used the helper, restarted and created a listening playlist without reading any saved playlists again. The Linux test also exercised a rejected first addition, then resumed and used all five panels after restart. Next, check the shipped archive on FreeBSD, run the extended browser test and both Node.js versions there, finish the user guide and file map, verify the GitHub download and promote the tested revision. Use the simulated site in tests/firefox_smoke.py. No real login is needed. The old automatic installer workflow has been retired. Check pushes and proposed changes manually on the QEMU desktops.
+- Alfredo and ChatGPT maintain this repository. Read upstream projects for documentation and source material only. Keep proposals, changes, issues and reviews here. Never push to or contact an upstream project. Confirm the repository owner before publishing anything.
+- Alfredo's current request takes precedence over earlier implementation choices. Prefer approaches that improve performance, reliability and robustness. Check each change against all five tools, the remaining bookmarklets, packaging, help and tests. Preserve confirmed work on failure. Continue past recoverable errors when safe and show what succeeded, what failed and how to resume. Never turn an uncertain edit into an automatic repeat.
+- Use ordinary American English for the interface, comments, instructions and replies. Say who does what and identify the relevant file or control. Ask for necessary decisions before starting long operations when possible. Give visible feedback immediately, keep progress visible and offer pause, resume and cancel. Reuse saved data and respect the explicit refresh boundary.
+- Keep responsibilities clear for future ChatGPT agents. Prefer a shared solution where behavior is genuinely shared. Avoid duplicated implementations, elaborate abstractions and needless files. Maintain the user guide and the deeper technical explanation together. Test affected and existing behavior thoroughly.
+- Use one agent unless Alfredo authorizes more. Choose a suitable QEMU desktop from Alfredo's agenttools repository for testing or tasks that need a full operating system. Use GitHub machines for Windows, macOS and GitHub release operations. Do not start automatic workflows. The manual replacement for the old push and pull request checks is in [mmrpgs.txt](mmrpgs.txt).
+- Before a long unattended operation, save all current changes in the working branch on GitHub and record the state, outstanding problems, pending tests and next steps here. Add run identifiers as soon as available. The coordinator is responsible for preserving all agents' work. Remove redundant checkpoints once the results are recorded.
+- On a promotion request, verify the working branch, prepare the release links, check the exact files and target commit before immutable publication, confirm the published downloads and then fast-forward the public branch. Keep public links independent of temporary working branches. Never move a published release tag to fix a later change.
 
-## Working directives
+## Editing and verification
 
 - Read [mmrpgs.txt](mmrpgs.txt) before modifying the repository. It defines each tool’s behavior, account and storage boundaries, interrupted-run recovery, build conventions, and verification requirements. Update the relevant section in the same change as the behavior or maintenance rule it describes.
 - Keep [README.md](README.md) useful to people installing, using, or developing the tools. Preserve the creator/director and implementation credits. Attribute counts of Alfredo’s collection to the crumb that reports them. Counts of tracks credited to an artist across YouTube Music describe the platform’s catalog.
 - For the README’s reading list, take each title from Alfredo’s manuscript. Link the full label `Crumb N: Title` to `https://www.thecrumbs.org/Reader/?crumb=N` and sort by number. Follow the manuscript’s cross-references for related entries. For example, Crumb 3582 identifies the track in the preceding haiku as a playlist selection.
 - Make runtime changes in the owning source file. Keep its toolbar symbol, individual version, canonical installer filename, and documented controls in agreement with the tool catalog. Update affected tests and regenerate installers from the readable sources and shared template.
-- Verify with Node.js 20 or newer. Run `npm ci`, `npm run build`, and `npm run check`. The last command compares the seven shipped installers with a fresh build and runs the offline tests. The tool-specific checks for writes, recovery, account changes, and packaging are in [mmrpgs.txt](mmrpgs.txt).
+- Verify with Node.js 20 or newer. Run `npm ci --ignore-scripts` and `npm run check`. For a new version, run `npm run build` and `npm run package` before the final check. The checks cover the seven standalone installers, the extension archive and the offline tests. The tool-specific checks for writes, recovery, account changes, and packaging are in [mmrpgs.txt](mmrpgs.txt).
 - Keep the root [AGENTS.md](AGENTS.md) at its prescribed one-sentence pointer. When a decision changes how the repository is maintained, record the reason here, identify the affected files and directives, and update the map as paths change.
 
 ## Change history and decisions
@@ -25,6 +31,8 @@ The first FreeBSD 15.1 run passed the Node.js 24 and Python 3.11 tests. Firefox 
 | 2026-11-25 · `f5eb183` and 2026-11-27 · `9d16d60` | Added a README credit, then clarified the two roles. | The README credits Alfredo Llaquet-Alsina with creation and direction and ChatGPT with implementation. |
 | 2026-11-30 | Documented the collection’s growth, how Alfredo selected artists, and what he heard while writing. The manuscript supplies the reported counts and identifies which selections inspired particular crumbs. | The README introduction distinguishes the numbered collection from the listening playlists drawn from it and links the relevant crumbs in numerical order. |
 | 2026-11-30 | Applied the repository documentation directive while retaining the detailed technical guide. | `AGENTS.md` points here. This file maintains decisions, history, directives, and the complete map. The opening of `mmrpgs.txt` explains how the two guides work together. |
+| 2026-12-20 · 3.0.0 | Combined five Music tools in one Firefox dashboard. The collection lives outside Firefox so reloading a temporary extension never loses a completed artist scan. Successful Like dispatches count immediately. Only an explicit refresh or recovery action can read a numbered playlist. | The extension and helper share the operation boundaries in [mmrpgs.txt](mmrpgs.txt). Keep older bookmarklets separate. The seven standalone installers retain their previous behavior. |
+| 2026-12-20 · Verification | Replaced the automatic installer workflow with manual QEMU checks. FreeBSD 15.1 passed all 69 JavaScript tests on both Node.js 20 and 24, 27 standard Python tests and the two-session Firefox test using the archive. The separate Linux scale test passed with 1,534,500 songs in 341 playlists. Live YouTube Music remains untested. | Follow the reproduction steps in [mmrpgs.txt](mmrpgs.txt). The ZIP digest is `d6abfe2b645ad5987fd409fca55be1c87c3dd14302f53f0337135548d8d2704d`. |
 
 ## Repository file map
 
@@ -35,19 +43,48 @@ The first FreeBSD 15.1 run passed the Node.js 24 and Python 3.11 tests. Firefox 
 | [AGENTS.md](AGENTS.md) | Directs every repository modification to this guide. |
 | [BETTER_AGENTS.md](BETTER_AGENTS.md) | Records working directives, decisions, change history, and the tracked file map. |
 | [IMPROVEMENTS.md](IMPROVEMENTS.md) | Documents improvements to include in future versions. |
-| [README.md](README.md) | Introduces Alfredo’s collection and its literary sources, then covers Firefox installation, the seven tools, recovery, and the build. |
+| [README.md](README.md) | Introduces Alfredo’s collection and its literary sources, then covers Firefox installation, the extension, original tools, recovery and the build. |
 | [mmrpgs.txt](mmrpgs.txt) | Defines technical behavior and maintenance rules for all seven tools, including write targets, storage, recovery, testing, and release checks. |
 | [LICENSE](LICENSE) | Contains the Unlicense dedication and terms used for the software. |
-| [.gitignore](.gitignore) | Excludes the local npm dependency directory. |
-| [package.json](package.json) | Declares the Node.js requirement, build and test commands, and Terser dependency. |
+| [.gitignore](.gitignore) | Excludes generated browser modules and icons, dependencies, local databases, Python caches and temporary builds. |
+| [package.json](package.json) | Declares the Node.js requirement, build and test commands, Terser and Lucide dependencies. |
 | [package-lock.json](package-lock.json) | Pins build dependencies and records their integrity hashes for `npm ci`. |
 | [tools.json](tools.json) | Maps each tool to its host, name, symbol, version, installer filename, and installer text. |
-| [scripts/build.mjs](scripts/build.mjs) | Builds bookmark URLs and installers from the tool catalog, sources, and template. Its check mode detects missing, extra, or stale installers. |
+| [scripts/build.mjs](scripts/build.mjs) | Builds the bookmarklet installers and generates the extension modules and icons. Its check mode detects missing, extra, or stale installers. |
 | [scripts/installer.html](scripts/installer.html) | Shared HTML template for drag-to-install, bookmark-file import, URL copying, and readable-source download. |
 | [tests/collection.test.mjs](tests/collection.test.mjs) | Exercises Add Songs, List Artists, Delete Duplicates, and Like Songs with controlled collection data and account responses. |
 | [tests/samplers.test.mjs](tests/samplers.test.mjs) | Checks both samplers’ selection rules, destination identity, and interrupted or conflicting writes. |
 | [tests/copy-videos.test.mjs](tests/copy-videos.test.mjs) | Checks the video copier’s destination selection, account isolation, cross-tab behavior, and handling of uncertain writes. |
 | [tests/installers.test.mjs](tests/installers.test.mjs) | Verifies all seven filenames and compares the drag link, copied URL, imported bookmark, and downloadable source in each installer. |
+
+### Firefox extension and local storage
+
+| File | Purpose |
+| --- | --- |
+| [extension/manifest.json](extension/manifest.json) | Declares the version, Firefox identifier, site and permissions. |
+| [extension/background.js](extension/background.js) | Opens the dashboard for the selected Music tab. |
+| [extension/record.svg](extension/record.svg) | Supplies the extension icon. |
+| [extension/app.html](extension/app.html), [extension/app.css](extension/app.css) | Lay out the dashboard, keyboard-accessible controls, progress area and navigation. |
+| [extension/app.js](extension/app.js) | Connects the panels, displays progress and errors, and handles pause, resume, cancel and Esc. |
+| [extension/music.js](extension/music.js) | Uses the selected Music account in the tab and checks every requested operation. |
+| [extension/connection.js](extension/connection.js) | Exchanges messages with the tab and local helper. Only reads receive automatic retries. |
+| [extension/collection.js](extension/collection.js) | Handles explicit reads, credits, searches, backups and recovery of a selected playlist. |
+| [extension/imports.js](extension/imports.js) | Reads artist catalogs and releases, presents choices and uses durable addition batches. |
+| [extension/actions.js](extension/actions.js) | Presents the other four tools and performs the requested Music operations. |
+| [native/install.py](native/install.py) | Installs or removes the Firefox helper for the current desktop login. |
+| [native/host.py](native/host.py) | Exchanges length-prefixed messages with the extension. |
+| [native/database.py](native/database.py) | Stores account data, entries, tracks, credits, refresh progress and backups. |
+| [native/imports.py](native/imports.py) | Keeps a draft scan, the completed scan and its pending changes independently. |
+| [native/actions.py](native/actions.py) | Maintains sampling and artist indexes, subscriptions, duplicate choices and rating progress. |
+| [scripts/cores.mjs](scripts/cores.mjs) | Reuses the existing Music parsers without starting the bookmarklets. |
+| [scripts/package.py](scripts/package.py) | Builds and checks the ready-to-use ZIP, getting the version from the manifest. |
+| [installers/MMRPGS-3.0.0.zip](installers/MMRPGS-3.0.0.zip), [checksum](installers/MMRPGS-3.0.0.zip.sha256) | Supply the exact release files. Generated `extension/cores.js` and `extension/icons/` are included inside the archive. |
+| [tests/native-fixture.mjs](tests/native-fixture.mjs) | Runs a real helper process with a disposable collection. |
+| [tests/extension.test.mjs](tests/extension.test.mjs) | Checks collection reads, parsing, restart behavior and the Music request boundary. |
+| [tests/imports.test.mjs](tests/imports.test.mjs), [tests/test_imports.py](tests/test_imports.py) | Exercise artist resolution, interruptions, batch recovery and destination selection. |
+| [tests/actions.test.mjs](tests/actions.test.mjs), [tests/test_actions.py](tests/test_actions.py) | Check the four remaining tools against controlled Music responses and saved state. |
+| [tests/test_database.py](tests/test_database.py) | Tests storage, installation, recovery, account boundaries and the optional large collection. |
+| [tests/firefox_smoke.py](tests/firefox_smoke.py) | Runs a local test website and two Firefox sessions without access to a real Music account. |
 
 ### Bookmarklet sources and generated installers
 

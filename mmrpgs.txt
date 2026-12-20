@@ -11,7 +11,7 @@ per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
 of writes. Never retry an uncertain edit automatically.
 
-The following older rules cover the seven independent Firefox
+The original tools are seven independent, self-contained Firefox
 bookmarklets. Five operate on https://music.youtube.com. Two operate on
 https://www.youtube.com. Each installer can be used on its own. The
 repository is distributed under the Unlicense in LICENSE.
@@ -30,10 +30,81 @@ account scoping, cancellation semantics, recovery records, and meaning
 of counters when changing code. Treat these as functional requirements
 that guide implementation and review.
 
+Extension behavior and storage
+------------------------------
+
+The extension is the primary way to use the numbered Music collection.
+The seven standalone bookmarklets remain independent. Sections 2 through
+5 below describe those bookmarklets. When their storage or recovery rules
+differ from the extension, use the rules in this section for the extension.
+
+The toolbar chooses one YouTube Music tab. The dashboard owns one native
+connection. Only the Music tab constructs authenticated site requests.
+Check the account and origin on every request. Never pass session cookies
+to the dashboard, helper, backup, tests or logs. Keep automatic retries
+limited to reads. If a write may have reached Music, preserve the saved
+attempt and use the recovery path for that operation.
+
+Firefox starts org.thecrumbs.mmrpgs from the current desktop login's
+native messaging directory. The helper accepts one account per connection
+and holds an exclusive advisory lock for the account. The installed files
+must be the same version as the extension. Always use Python 3.11 or later
+with SQLite. Preserve the chosen directory when reinstalling. Uninstalling
+must leave the collection and backups intact. Treat a database version
+change as a migration. Preserve a recoverable original before conversion.
+Never respond to a compatibility problem by deleting or rebuilding data.
+
+The collection database is authoritative. Only a requested refresh,
+a pasted playlist address or an explicit recovery check may read the
+numbered playlists. Never discover them when opening the extension,
+preparing a new import, confirming playlist creation or drawing a sample.
+The following boundaries apply to every tool.
+
+  Collection. A full discovery records the list of targets before reading
+  their contents. Commit each replacement and remove that playlist from the
+  remaining work in one transaction. Reconcile disappeared playlists only
+  after confirmation and successful completion. A list-only refresh may
+  change membership and names but must leave retained entries untouched.
+  New playlists remain unread until requested. Count omitted entries
+  toward capacity. Read missing album credits separately in small batches.
+  Preserve local progress when a page fails, the browser closes or a
+  session changes. Validate backups and make a safety copy before restore.
+
+  Add Songs. Persist the draft separately from the last completed artist
+  scan. Store resolved names, selected profiles, releases, skipped items
+  and distinct tracks. Replace the previous completed scan only when the
+  new scan reaches completion. Do not equate this with finishing writes.
+  Compare against local video IDs. Record the destination and each group
+  of up to 50 additions before sending. Use a new playlist ID immediately.
+  Store accepted changes and queue progress together. A lost creation
+  reply requires identification by address or confirmation that creation
+  failed. A lost edit reply requires a targeted read requested by the
+  operator. Never replay a possibly accepted batch on startup.
+
+  Random Songs. Keep the compact local sampling pool consistent when
+  entries change. Draw distinct IDs without replacement and enforce
+  collaborator limits whenever feasible. Save the full requested order.
+  Verify only the newly created listening playlist. Never use a collection
+  playlist as the listening destination, even after an interrupted request.
+
+  List Artists. Maintain counts by album owner. For Various Artists use
+  the first track credit. Keep ambiguous credits separate. Count locally.
+  Contact artist pages for subscriptions only when selected. Reuse earlier
+  confirmations and leave previous subscriptions alone.
+
+  Delete Duplicates. Use the saved occurrence identifiers and the matching
+  playlist to specify exactly what is being removed. Preserve the keeper.
+  Save the memo and any unresolved operation. A missing identifier cannot
+  be replaced by a video ID. Check only a playlist selected for recovery.
+
+  Like Songs. Save the randomized playlist order and the position within
+  it. A successful dispatch marks all copies as liked. Skip unavailable,
+  unknown and previously rated songs. Do not verify ratings remotely.
+
 2. Source map
 -------------
 
-The editable code for a tool lives in one readable file in src/. Each
+The editable code for a standalone bookmarklet lives in one readable file in src/. Each
 entry in tools.json supplies its packaging identity. The names below are
 the canonical public installer filenames under installers/.
 
@@ -250,20 +321,57 @@ for example, does not make a partial collection safe to sample.
 6. Verification and release
 ---------------------------
 
-Run these commands from a checkout with Node.js 20 or newer and npm.
+Before each push and for each proposed change, repeat the former
+automatic installer checks manually on a QEMU desktop. Run both Node.js
+20 and 24. Build and verify the extension and the seven bookmarklets
+from the same checkout. The root README describes installation and use.
 
-  npm ci
-  npm run build
-  npm run check
+On the FreeBSD 15.1 QEMU desktop from agenttools, use the normal tester
+account and a writable checkout. The tested desktop used Python 3.11
+with py311-sqlite3 and Firefox 162.0.2. Install those packages plus Node.js
+and npm in the disposable guest or supply the dependencies from a clean
+npm ci --ignore-scripts on the host. The JavaScript build dependencies
+are portable. Include node_modules when transferring them in an archive.
 
-npm run check compares the shipped files against generated output, then
-runs the tests. Use npm test for a test-only run. The command line is for
-maintainers. Users need only the HTML installer and Firefox. Keep build
-dependencies out of the browser runtime. The packager uses the pinned
-Terser version in package-lock.json to create the bookmark URLs.
-Before each push and for each proposed change, run the checks manually
-on the QEMU desktops with Node.js 20 and 24. Use Python 3.11 or later
-with the sqlite3 module. Test the Firefox helper on FreeBSD 15.1.
+From the project directory on that desktop, with each Node.js version
+first on the command search path, run the following commands. When the
+guest has no npm executable, run the equivalent commands shown below
+after copying the dependencies. Set PYTHON to the installed interpreter.
+
+  export PYTHON=python3.11
+  node --version
+  node scripts/build.mjs --check
+  node --test
+  "$PYTHON" -m unittest discover -s tests
+  "$PYTHON" scripts/package.py --check
+
+Run the browser test on FreeBSD for changes to either part of the
+extension or to the package. Run the following from the project directory.
+
+  python3.11 tests/firefox_smoke.py
+
+For the distributed ZIP, extract it, copy tests/firefox_smoke.py into a
+tests directory inside the extracted MMRPGS version folder and run that
+copy. The test substitutes a local Music origin and a startup action in
+a disposable copy. It makes a new playlist, deliberately rejects an edit,
+restarts Firefox, then uses all five tools. Inspect the printed requests.
+After restart the first request must be the saved edit, followed by a
+Like, listening playlist creation and a read of that listening playlist.
+The test never needs a real account or saved Firefox profile.
+
+To check a normal checkout with npm, run npm ci --ignore-scripts and
+npm run check. The latter recreates the ignored parsers and icons before
+testing and comparing the package. For a new release, set the version
+in extension/manifest.json, update documentation and links, then run
+npm run build, npm run package and npm run check. Keep every generated
+installer and checksum with the matching sources. Exclude all private
+databases. Use MMRPGS_SCALE_TEST=1 for the large synthetic test described
+in the README. Keep that disk-intensive test separate from routine runs.
+
+Use GitHub's release interface for publication. Check the draft target,
+version, asset names and SHA-256 digests before publishing an immutable
+release. Confirm the tag points to the exact tested commit, download
+both assets and compare their digests again before promotion.
 
 For packaging changes, verify that every installer builds from a clean
 checkout. The drag link, exported HTML and manual URL must agree, begin
