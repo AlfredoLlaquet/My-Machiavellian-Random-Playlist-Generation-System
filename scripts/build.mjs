@@ -74,3 +74,20 @@ for (const file of await readdir(output)) {
   }
 }
 console.log((check ? "Verified " : "Built ") + tools.length + " installers in " + fileURLToPath(output));
+
+import { buildCores } from './cores.mjs';
+await buildCores(check);
+
+const icons = new URL("extension/icons/", root);
+const packageFolder = new URL("node_modules/lucide-static/", root);
+if (!check) await mkdir(icons, {recursive:true});
+for (const name of ["library","list-plus","shuffle","users","copy-minus","heart",
+                    "activity","circle-check","circle-x","triangle-alert","LICENSE"]) {
+  const license = name === "LICENSE";
+  const color = ({"activity":"#086253","circle-check":"#086253","circle-x":"#a4342b","triangle-alert":"#8c541e"})[name] || "#f4fffa";
+  const source = await readFile(new URL(license ? name : "icons/" + name + ".svg", packageFolder), "utf8");
+  const content = license ? source : source.replace("currentColor",color);
+  const target = new URL(license ? "LICENSE.txt" : name + ".svg", icons);
+  if (!check) await writeFile(target, content);
+  else if (await readFile(target,"utf8") !== content) throw Error("Rebuild the extension icons.");
+}

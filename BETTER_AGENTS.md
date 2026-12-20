@@ -1,6 +1,10 @@
-In this file, the assistant must maintain the change history, record the decisions made, keep an up-to-date map of all repository files explaining their purpose, explain the directives to be followed, and document how new decisions translate into new or updated directives and files. This documentation file can grow as much as convenience requires.
+In this file, the agents must maintain the change history, record the decisions made, keep an up-to-date map of all repository files explaining their purpose, explain the directives to be followed, and document how new decisions translate into new or updated directives and files. This documentation file can grow as much as convenience requires. At the same time, information about old decisions, functionalities, or actions that are no longer applicable and whose interest has become only historic may be erased.
 
 # Maintaining My Machiavellian Random-Playlist-Generation System
+
+## Verification in progress
+
+The 3.0.0 dashboard, helper, installer, generated parser build and offline tests are ready for integration checks. Linux tests have used simulated Music replies, including a collection of 1,534,500 songs. Finish the FreeBSD 15.1 tests with Python 3.11, Node.js 24 and Firefox, verify early and resumed collection reads, check Node.js 20 compatibility, and finish packaging, instructions, checksums and the file map before publishing. No real Music login is needed. The old automatic installer workflow has been retired. Check pushes and proposed changes manually on the QEMU desktops.
 
 ## Working directives
 
@@ -16,7 +20,7 @@ In this file, the assistant must maintain the change history, record the decisio
 | Date | Change and reason | Where the decision applies |
 | --- | --- | --- |
 | 2026-11-25 · `961ddda` | Adopted the Unlicense in the initial commit. | `LICENSE` contains the project’s license text. |
-| 2026-11-25 · `3e32b7b` | Published seven Firefox bookmarklets as independently installable HTML files. Each contains its complete runtime so one download suffices for one tool. | Edit `src/` and `tools.json`, generate `installers/` with `scripts/`, and verify with `tests/` and the GitHub Actions workflow. The README covers installation and use. The technical rules are in `mmrpgs.txt`. |
+| 2026-11-25 · `3e32b7b` | Published seven Firefox bookmarklets as independently installable HTML files. Each contains its complete runtime so one download suffices for one tool. | Edit `src/` and `tools.json`, generate `installers/` with `scripts/`, and verify with `tests/` on the test desktops. The README covers installation and use. The technical rules are in `mmrpgs.txt`. |
 | 2026-11-25 · `ad0db5a` | Add Songs 2.2.0 accepted artist names and explicit YouTube channel IDs in the same input. A quoted ID-shaped name retains its literal meaning. | Updated the importer, its installer, catalog entry, collection tests, README, and technical guide together. Preserve the distinction between name search and direct ID selection. |
 | 2026-11-25 · `f5eb183` and 2026-11-27 · `9d16d60` | Added a README credit, then clarified the two roles. | The README credits Alfredo Llaquet-Alsina with creation and direction and ChatGPT with implementation. |
 | 2026-11-30 | Documented the collection’s growth, how Alfredo selected artists, and what he heard while writing. The manuscript supplies the reported counts and identifies which selections inspired particular crumbs. | The README introduction distinguishes the numbered collection from the listening playlists drawn from it and links the relevant crumbs in numerical order. |
@@ -40,7 +44,6 @@ In this file, the assistant must maintain the change history, record the decisio
 | [tools.json](tools.json) | Maps each tool to its host, name, symbol, version, installer filename, and installer text. |
 | [scripts/build.mjs](scripts/build.mjs) | Builds bookmark URLs and installers from the tool catalog, sources, and template. Its check mode detects missing, extra, or stale installers. |
 | [scripts/installer.html](scripts/installer.html) | Shared HTML template for drag-to-install, bookmark-file import, URL copying, and readable-source download. |
-| [.github/workflows/check.yml](.github/workflows/check.yml) | Runs the installer comparison and tests on pushes and pull requests with Node.js 20 and 24. |
 | [tests/collection.test.mjs](tests/collection.test.mjs) | Exercises Add Songs, List Artists, Delete Duplicates, and Like Songs with controlled collection data and account responses. |
 | [tests/samplers.test.mjs](tests/samplers.test.mjs) | Checks both samplers’ selection rules, destination identity, and interrupted or conflicting writes. |
 | [tests/copy-videos.test.mjs](tests/copy-videos.test.mjs) | Checks the video copier’s destination selection, account isolation, cross-tab behavior, and handling of uncertain writes. |

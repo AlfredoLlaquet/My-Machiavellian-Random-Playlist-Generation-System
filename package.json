@@ -3,13 +3,17 @@
   "private": true,
   "license": "Unlicense",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test",
-    "check": "node scripts/build.mjs --check && node --test"
+    "check": "node scripts/build.mjs --check && node --test && python3 -m unittest discover -s tests",
+    "package": "python3 scripts/package.py"
   },
   "devDependencies": {
+    "lucide-static": "1.94.0",
     "terser": "5.44.1"
   }
 }

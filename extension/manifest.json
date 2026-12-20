@@ -1,0 +1,32 @@
+{
+  "manifest_version": 2,
+  "name": "MMRPGS · Music Collection",
+  "version": "3.0.0",
+  "description": "Manage numbered YouTube Music playlists and draw listening playlists from a collection stored on your computer.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "mmrpgs@thecrumbs.org",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "https://music.youtube.com/*",
+    "clipboardWrite"
+  ],
+  "icons": {
+    "48": "record.svg",
+    "96": "record.svg"
+  },
+  "browser_action": {
+    "default_title": "Open MMRPGS from YouTube Music",
+    "default_icon": "record.svg"
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "persistent": false
+  },
+  "content_security_policy": "default-src 'self'; object-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'"
+}

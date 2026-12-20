@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Collection · MMRPGS</title>
+  <link rel="icon" href="record.svg">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <aside>
+    <div class="brand"><img src="record.svg" alt="" width="44" height="44">MMRPGS</div>
+    <nav aria-label="Music tools"></nav>
+    <div class="account">
+      <span id="account">Connecting to Music…</span>
+      <a id="open-source" href="https://music.youtube.com/" target="_blank" rel="noopener">Show YouTube Music</a>
+    </div>
+  </aside>
+  <main>
+    <div class="heading">
+      <span class="overline">YouTube Music</span>
+      <h1 id="page-title">Collection</h1>
+    </div>
+    <div id="start" class="card stack">
+      <h2 id="start-title">Opening your saved collection…</h2>
+      <p id="start-text">Keep the signed-in YouTube Music tab open while using the extension.</p>
+      <div class="row" hidden id="reconnect"><button class="primary" id="retry">Reconnect</button>
+      <a href="https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System#install-the-extension" target="_blank" rel="noopener">Installation guide</a></div>
+    </div>
+    <div id="sections" hidden></div>
+  </main>
+  <footer>
+    <img alt="" width="20" height="20" id="signal" src="icons/activity.svg">
+    <div id="message" role="status" aria-live="polite">Starting MMRPGS…</div>
+    <div id="process" class="row" hidden>
+      <button id="pause">Pause</button>
+      <button id="stop" class="danger">Cancel</button>
+    </div>
+  </footer>
+</body>
+</html>

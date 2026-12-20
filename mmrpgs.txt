@@ -5,7 +5,13 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-This is a collection of seven independent, self-contained Firefox
+MMRPGS 3.0.0 combines the five Music tools in one Firefox extension.
+A local Python 3.11 or newer helper keeps separate SQLite databases
+per account. Only explicit refresh and recovery requests may fetch
+collection playlists. A completed artist scan survives independently
+of writes. Never retry an uncertain edit automatically.
+
+The following older rules cover the seven independent Firefox
 bookmarklets. Five operate on https://music.youtube.com. Two operate on
 https://www.youtube.com. Each installer can be used on its own. The
 repository is distributed under the Unlicense in LICENSE.
@@ -255,9 +261,9 @@ runs the tests. Use npm test for a test-only run. The command line is for
 maintainers. Users need only the HTML installer and Firefox. Keep build
 dependencies out of the browser runtime. The packager uses the pinned
 Terser version in package-lock.json to create the bookmark URLs.
-GitHub Actions repeats the same check on Node.js 20 and 24 for pushes and
-pull requests. Keep .github/workflows/check.yml and the documented
-commands in sync if the supported runtime or verification steps change.
+Before each push and for each proposed change, run the checks manually
+on the QEMU desktops with Node.js 20 and 24. Use Python 3.11 or later
+with the sqlite3 module. Test the Firefox helper on FreeBSD 15.1.
 
 For packaging changes, verify that every installer builds from a clean
 checkout. The drag link, exported HTML and manual URL must agree, begin
