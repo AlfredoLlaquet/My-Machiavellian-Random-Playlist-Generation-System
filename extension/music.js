@@ -54,7 +54,7 @@
        only(action,['action','removedVideoId','setVideoId']) &&
        /^[^\x00-\x20\x7f]{1,512}$/.test(action.setVideoId || ''))));
   }
-  async function handle(message) {
+  async function handle(message, metadata) {
     const initial = identity();
     const account = await digest('SHA-256', initial);
     const check = () => {
@@ -98,10 +98,13 @@
       // Firefox's content.fetch uses the website's origin and its cookie jar.
       const reply = await content.fetch(url.href, {method: 'POST', credentials: 'same-origin',
         redirect: 'error', signal: controller.signal, headers, body: JSON.stringify({context: current, ...body})});
+      metadata.status = reply.status;
       check();
       if (!reply.ok) throw Object.assign(new Error('YouTube Music returned HTTP ' + reply.status + '.'),
         {httpStatus: reply.status});
+      metadata.invalidJson = true;
       const json = await reply.json();
+      metadata.invalidJson = false;
       check();
       if (json?.responseContext?.mainAppWebResponseContext?.loggedOut)
         throw blocked('The Music session ended. Sign in again before continuing.');
@@ -116,9 +119,10 @@
   browser.runtime.onMessage.addListener((message, sender) => {
     if (sender.id !== browser.runtime.id || !sender.url?.startsWith(browser.runtime.getURL('app.html') + '?') ||
         !['connect','music'].includes(message?.type)) return;
-    return handle(message).then(result => ({ok:true, result}), error => ({
+    const metadata = {};
+    return handle(message, metadata).then(result => ({ok:true, result, metadata}), error => ({
       ok:false, error: error.name === 'AbortError' ? 'YouTube Music took too long to reply.' : error.message,
-      httpStatus:error.httpStatus, fatal:!!error.fatal, unsent:!error.sent
+      httpStatus:error.httpStatus, fatal:!!error.fatal, unsent:!error.sent, metadata
     }));
   });
 })();

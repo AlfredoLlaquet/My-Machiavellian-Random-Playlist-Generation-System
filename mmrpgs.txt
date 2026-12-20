@@ -5,7 +5,7 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-MMRPGS 3.0.0 combines the five Music tools in one Firefox extension.
+MMRPGS 3.0.1 combines the five Music tools in one Firefox extension.
 A local Python 3.11 or newer helper keeps separate SQLite databases
 per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
@@ -69,6 +69,39 @@ The following boundaries apply to every tool.
   toward capacity. Read missing album credits separately in small batches.
   Preserve local progress when a page fails, the browser closes or a
   session changes. Validate backups and make a safety copy before restore.
+
+  Identify playlists by ID. Different playlists can have the same title.
+  An empty final array ends discovery normally. If a later page cannot be
+  read after at least one numbered playlist was identified, keep the last
+  usable list and warn. Never stop at a particular count. Cancellation,
+  account changes, conflicting titles for the same ID, lost sessions,
+  offline status and exhausted rate limits still stop discovery.
+  A complete, empty first collection requires explicit confirmation.
+
+  Store an incomplete discovery as partial or partial-list. Neither mode
+  may delete an unseen playlist, clear resolved credits or advance the
+  last full-read date. Only partial reads the playlists and can initialize
+  a new collection. Save the original page details with unfinished work
+  so Resume refresh can explain the warning without requesting the list.
+  Keep the warning in Collection until the next complete list is saved.
+
+  Reports. All five tools and Collection share extension/diagnostics.js.
+  Send it fixed operation labels, numeric counts and recognized response
+  fields. Count repeated warnings and retain the first example of each
+  kind, the most recent six requests and the last failed request.
+  Never copy arbitrary errors, names, account identifiers, credentials,
+  URLs, request bodies, raw responses, local paths or general progress
+  messages into a report. scripts/build.mjs collects fixed error messages
+  in extension/report-messages.js. The helper supplies the source module,
+  line number and relevant error codes. Check any new fields for privacy.
+
+  Store one report per account in the existing SQLite settings. Record
+  the first warning promptly and show warnings below the progress message.
+  Update the report at the end of a run with warnings or errors. A run
+  with no warnings or errors must leave the previous report alone.
+  The report must remain available for copying and download even when the
+  helper cannot save it. A diagnostic failure must never trigger a retry
+  of a Music write. Never send reports to an external service.
 
   Add Songs. Persist the draft separately from the last completed artist
   scan. Store resolved names, selected profiles, releases, skipped items
@@ -353,19 +386,23 @@ extension or to the package. Run the following from the project directory.
 For the distributed ZIP, extract it, copy tests/firefox_smoke.py into a
 tests directory inside the extracted MMRPGS version folder and run that
 copy. The test substitutes a local Music origin and a startup action in
-a disposable copy. It makes a new playlist, deliberately rejects an edit,
+a disposable copy. Check that a missing list after 424 playlist IDs
+produces a warning with both report controls. Verify the copied text and
+the download against the preview without using the desktop clipboard.
+The test then makes a new playlist, deliberately rejects an edit,
 restarts Firefox, then uses all five tools. Inspect the printed requests.
-After restart the first request must be the saved edit, followed by a
+After restart the saved report must describe the failed edit. The
+first Music request must be the saved edit, followed by a
 Like, listening playlist creation and a read of that listening playlist.
 The test never needs a real account or saved Firefox profile.
 
 To check a normal checkout with npm, run npm ci --ignore-scripts and
-npm run check. The latter recreates the ignored parsers and icons before
-testing and comparing the package. For a new release, set the version
-in extension/manifest.json, update documentation and links, then run
-npm run build, npm run package and npm run check. Keep every generated
-installer and checksum with the matching sources. Exclude all private
-databases. Use MMRPGS_SCALE_TEST=1 for the large synthetic test described
+npm run check. The latter recreates the ignored parsers, fixed error
+messages and icons before testing and comparing the package. For a new
+release, set the version in extension/manifest.json, update documentation
+and links, then run npm run build, npm run package and npm run check.
+Keep every generated installer and checksum with the matching sources.
+Exclude all private databases. Use MMRPGS_SCALE_TEST=1 for the large synthetic test described
 in the README. Keep that disk-intensive test separate from routine runs.
 
 Use GitHub's release interface for publication. Check the draft target,

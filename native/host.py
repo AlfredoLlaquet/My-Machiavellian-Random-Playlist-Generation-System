@@ -25,6 +25,26 @@ def encode(reply):
     return LENGTH.pack(len(body)) + body
 
 
+def failure(identifier, message, error):
+    """Keep local paths, private collection data and Python tracebacks out of reports."""
+    detail = {"type": type(error).__name__}
+    trace = error.__traceback__
+    while trace:
+        code = trace.tb_frame.f_code
+        name = Path(code.co_filename).name
+        if name in {"host.py", "database.py", "actions.py", "imports.py"}:
+            detail["source"] = f"{name}:{trace.tb_lineno}"
+            # Only literal messages from this helper may appear in the report.
+            if type(error) is ValueError and message in code.co_consts:
+                detail["explanation"] = message
+        trace = trace.tb_next
+    if isinstance(error, sqlite3.Error):
+        detail["sqlite"] = getattr(error, "sqlite_errorcode", None)
+    if isinstance(error, OSError):
+        detail["system"] = error.errno
+    return encode({"id": identifier, "ok": False, "error": message, "diagnostic": detail})
+
+
 def serve(directory, source, destination):
     database = None
     account = None
@@ -55,18 +75,16 @@ def serve(directory, source, destination):
                     raise ValueError("The account changed. Reopen MMRPGS for the selected account.")
                 result = database.call(request.get("op"), request.get("data", {}))
                 reply = encode({"id": identifier, "ok": True, "result": result})
-            except (UnicodeError, RecursionError, json.JSONDecodeError):
-                reply = encode({"id": identifier, "ok": False, "error": "The message could not be decoded."})
+            except (UnicodeError, RecursionError, json.JSONDecodeError) as error:
+                reply = failure(identifier, "The message could not be decoded.", error)
             except ValueError as error:
                 message = str(error)[:1500].encode("utf-8", "replace").decode()
-                reply = encode({"id": identifier, "ok": False, "error": message})
+                reply = failure(identifier, message, error)
             except (sqlite3.Error, OSError) as error:
-                reply = encode({"id": identifier, "ok": False,
-                                "error": f"The helper could not use the collection on disk. {error}"})
-            except Exception:
+                reply = failure(identifier, f"The helper could not use the collection on disk. {error}", error)
+            except Exception as error:
                 # The request may contain private collection data. Never print it to Firefox.
-                reply = encode({"id": identifier, "ok": False,
-                                "error": "The helper could not process this request. Check the helper version."})
+                reply = failure(identifier, "The helper could not process this request. Check the helper version.", error)
             destination.write(reply)
             destination.flush()
     finally:

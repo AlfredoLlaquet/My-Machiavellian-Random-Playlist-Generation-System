@@ -33,6 +33,9 @@ In this file, the agents must maintain the change history, record the decisions 
 | 2026-11-30 | Applied the repository documentation directive while retaining the detailed technical guide. | `AGENTS.md` points here. This file maintains decisions, history, directives, and the complete map. The opening of `mmrpgs.txt` explains how the two guides work together. |
 | 2026-12-20 · 3.0.0 | Combined five Music tools in one Firefox dashboard. The collection lives outside Firefox so reloading a temporary extension never loses a completed artist scan. Successful Like dispatches count immediately. Only an explicit refresh or recovery action can read a numbered playlist. | The extension and helper share the operation boundaries in [mmrpgs.txt](mmrpgs.txt). Keep older bookmarklets separate. The seven standalone installers retain their previous behavior. |
 | 2026-12-20 · Verification | Replaced the automatic installer workflow with manual QEMU checks. FreeBSD 15.1 passed all 69 JavaScript tests on both Node.js 20 and 24, 27 standard Python tests and the two-session Firefox test using the archive. The separate Linux scale test passed with 1,534,500 songs in 341 playlists. Live YouTube Music remains untested. | Follow the reproduction steps in [mmrpgs.txt](mmrpgs.txt). The ZIP digest is `d6abfe2b645ad5987fd409fca55be1c87c3dd14302f53f0337135548d8d2704d`. |
+| 2026-12-21 · 3.0.1 | An unreadable page after 424 playlist IDs stopped a first refresh. Preserve the numbered playlists already identified. Warn about the incomplete list and retain every unseen saved playlist. The count is a regression example. Never use it to decide when to stop. | The extension uses the last readable list. The helper records whether discovery finished, including across restarts. Keep the two partial modes separate from full reconciliation in [mmrpgs.txt](mmrpgs.txt). |
+| 2026-12-21 · Diagnostic reports | A short error message alone cannot distinguish a missing field from an empty list. Show copy, preview and download controls after warnings and errors in all five tools and Collection. Preserve the most recent report for each account. | Follow the privacy and recovery rules in [mmrpgs.txt](mmrpgs.txt). Keep unrelated Music data out of reports. The existing settings table and Firefox permissions suffice. |
+| 2026-12-21 · Verification | FreeBSD 15.1 passed all 85 JavaScript tests on both Node.js 20 and 24, all 31 standard Python tests and the extracted ZIP test in Firefox 162.0.2. Wait for navigation and the named button to become available before each test click. The Linux tests also checked the actual text download, the upgrade from 3.0.0 with a pending edit, and 1,534,500 synthetic songs. | The [README](README.md#what-the-tests-covered) explains the simulations. The 3.0.1 ZIP digest is `fc81771e84e7dd8760ea653ae27111ffb203c2479abeeedc6c9532101a5859ea`. |
 
 ## Repository file map
 
@@ -65,26 +68,29 @@ In this file, the agents must maintain the change history, record the decisions 
 | [extension/background.js](extension/background.js) | Opens the dashboard for the selected Music tab. |
 | [extension/record.svg](extension/record.svg) | Supplies the extension icon. |
 | [extension/app.html](extension/app.html), [extension/app.css](extension/app.css) | Lay out the dashboard, keyboard-accessible controls, progress area and navigation. |
-| [extension/app.js](extension/app.js) | Connects the panels, displays progress and errors, and handles pause, resume, cancel and Esc. |
+| [extension/app.js](extension/app.js) | Connects the panels, displays progress, warnings and errors, opens and exports reports, and handles pause, resume, cancel and Esc. |
+| [extension/diagnostics.js](extension/diagnostics.js) | Records counts, warning summaries and the structure of Music replies. Uses the fixed messages generated in `extension/report-messages.js`. |
 | [extension/music.js](extension/music.js) | Uses the selected Music account in the tab and checks every requested operation. |
 | [extension/connection.js](extension/connection.js) | Exchanges messages with the tab and local helper. Only reads receive automatic retries. |
 | [extension/collection.js](extension/collection.js) | Handles explicit reads, credits, searches, backups and recovery of a selected playlist. |
 | [extension/imports.js](extension/imports.js) | Reads artist catalogs and releases, presents choices and uses durable addition batches. |
 | [extension/actions.js](extension/actions.js) | Presents the other four tools and performs the requested Music operations. |
 | [native/install.py](native/install.py) | Installs or removes the Firefox helper for the current desktop login. |
-| [native/host.py](native/host.py) | Exchanges length-prefixed messages with the extension. |
-| [native/database.py](native/database.py) | Stores account data, entries, tracks, credits, refresh progress and backups. |
+| [native/host.py](native/host.py) | Exchanges length-prefixed messages with the extension and supplies error codes and source lines for reports. |
+| [native/database.py](native/database.py) | Stores account data, entries, tracks, credits, refresh progress, the latest report and backups. |
 | [native/imports.py](native/imports.py) | Keeps a draft scan, the completed scan and its pending changes independently. |
 | [native/actions.py](native/actions.py) | Maintains sampling and artist indexes, subscriptions, duplicate choices and rating progress. |
 | [scripts/cores.mjs](scripts/cores.mjs) | Reuses the existing Music parsers without starting the bookmarklets. |
 | [scripts/package.py](scripts/package.py) | Builds and checks the ready-to-use ZIP, getting the version from the manifest. |
 | [installers/MMRPGS-3.0.0.zip](installers/MMRPGS-3.0.0.zip), [checksum](installers/MMRPGS-3.0.0.zip.sha256) | Supply the exact release files. Generated `extension/cores.js` and `extension/icons/` are included inside the archive. |
+| [installers/MMRPGS-3.0.1.zip](installers/MMRPGS-3.0.1.zip), [checksum](installers/MMRPGS-3.0.1.zip.sha256) | Provide the extension with partial discovery and diagnostic reports, the matching helper, instructions, generated modules, icons and licenses. |
+| [tests/diagnostics.test.mjs](tests/diagnostics.test.mjs) | Checks response summaries, privacy, error location, retry counts and the size of reports during long runs. |
 | [tests/native-fixture.mjs](tests/native-fixture.mjs) | Runs a real helper process with a disposable collection. |
 | [tests/extension.test.mjs](tests/extension.test.mjs) | Checks collection reads, parsing, restart behavior and the Music request boundary. |
 | [tests/imports.test.mjs](tests/imports.test.mjs), [tests/test_imports.py](tests/test_imports.py) | Exercise artist resolution, interruptions, batch recovery and destination selection. |
 | [tests/actions.test.mjs](tests/actions.test.mjs), [tests/test_actions.py](tests/test_actions.py) | Check the four remaining tools against controlled Music responses and saved state. |
 | [tests/test_database.py](tests/test_database.py) | Tests storage, installation, recovery, account boundaries and the optional large collection. |
-| [tests/firefox_smoke.py](tests/firefox_smoke.py) | Runs a local test website and two Firefox sessions without access to a real Music account. |
+| [tests/firefox_smoke.py](tests/firefox_smoke.py) | Runs a local test website and two Firefox sessions, checks both export controls and the saved report, and exercises all five tools without a real Music account. |
 
 ### Bookmarklet sources and generated installers
 

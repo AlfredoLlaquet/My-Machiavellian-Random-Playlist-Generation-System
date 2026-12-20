@@ -13,6 +13,7 @@
     <div class="brand"><img src="record.svg" alt="" width="44" height="44">MMRPGS</div>
     <nav aria-label="Music tools"></nav>
     <div class="account">
+      <button id="latest-report" hidden>Latest diagnostic report</button>
       <span id="account">Connecting to Music…</span>
       <a id="open-source" href="https://music.youtube.com/" target="_blank" rel="noopener">Show YouTube Music</a>
     </div>
@@ -32,11 +33,26 @@
   </main>
   <footer>
     <img alt="" width="20" height="20" id="signal" src="icons/activity.svg">
-    <div id="message" role="status" aria-live="polite">Starting MMRPGS…</div>
+    <div class="status">
+      <div id="message" role="status" aria-live="polite">Starting MMRPGS…</div>
+      <div id="running-warning" role="status" hidden></div>
+    </div>
     <div id="process" class="row" hidden>
       <button id="pause">Pause</button>
       <button id="stop" class="danger">Cancel</button>
     </div>
+    <div id="report-actions" class="row" hidden></div>
   </footer>
+  <dialog id="diagnostic" aria-labelledby="report-title">
+    <div class="stack">
+      <div class="row">
+        <h2 id="report-title">Latest diagnostic report</h2>
+        <button id="close-report" autofocus>Close</button>
+      </div>
+      <p>Review the report before sharing it. MMRPGS does not send reports to anyone.</p>
+      <textarea id="report-text" readonly aria-label="Diagnostic report"></textarea>
+      <div id="preview-actions" class="row"></div>
+    </div>
+  </dialog>
 </body>
 </html>

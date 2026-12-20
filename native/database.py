@@ -418,7 +418,7 @@ class Database:
             refresh.pop("targets", None)
         return {
             "ready": self.ready, "initialized": bool(self.get("initialized")),
-            "lastRefresh": self.get("lastRefresh"),
+            "lastRefresh": self.get("lastRefresh"), "incompleteList": self.get("incompleteList"),
             "playlists": playlists, "entries": sum(p["count"] for p in playlists),
             "hidden": sum(p["hidden"] for p in playlists),
             "eligible": self.db.execute("SELECT coalesce(max(slot),0) FROM pool").fetchone()[0],
@@ -438,14 +438,27 @@ class Database:
         if self.get("refresh"):
             raise ValueError("Resume or end the unfinished collection refresh first.")
         mode = data.get("mode")
-        if mode not in ("all", "list", "selected", "add") or not isinstance(data.get("playlists"), list):
+        if (mode not in ("all", "list", "partial", "partial-list", "selected", "add")
+                or not isinstance(data.get("playlists"), list)):
             raise ValueError("Select the playlists to read.")
         records = [playlist_record(p) for p in data["playlists"]]
         targets = {p["id"] for p in records}
         if len(targets) != len(records):
             raise ValueError("The playlist list contains repeated identifiers.")
-        if mode == "list":
-            self._prune(targets)
+        # Older helpers reject these modes instead of treating a partial list as
+        # authority to delete a saved playlist. The mode survives a restart.
+        if mode in ("partial", "partial-list"):
+            if not records:
+                raise ValueError("YouTube Music did not return any numbered playlists.")
+            self.set("incompleteList", {
+                "scanned": number_in(data, "scanned", len(records), len(records), 2**53 - 1),
+                "matched": len(records),
+                "retained": sum(p["id"] not in targets for p in self.playlists())
+            })
+        if mode in ("list", "partial-list"):
+            if mode == "list":
+                self._prune(targets)
+                self.set("incompleteList", None)
             self.db.executemany("""
                 INSERT INTO playlists(id,title,number) VALUES(:id,:title,:number)
                 ON CONFLICT(id) DO UPDATE SET title=excluded.title,number=excluded.number""", records)
@@ -454,7 +467,10 @@ class Database:
                 raise ValueError("Select one or more playlists already in the saved collection.")
             if mode == "add" and (len(records) != 1 or self.playlist(records[0]["id"])):
                 raise ValueError("Choose one playlist that is not already in the saved collection.")
-            self.set("refresh", {"mode": mode, "remaining": records, "targets": sorted(targets), "total": len(records)})
+            plan = {"mode": mode, "remaining": records, "targets": sorted(targets), "total": len(records)}
+            if mode == "partial" and isinstance(data.get("discoveryDetails"), str):
+                plan["discoveryDetails"] = data["discoveryDetails"][:2000]
+            self.set("refresh", plan)
         return self.status()
 
     def _save_playlist(self, data):
@@ -485,8 +501,10 @@ class Database:
         if plan["mode"] == "all":
             self._prune(set(plan["targets"]))
             self.db.execute("UPDATE albums SET resolved=0 WHERE resolved=1")
-            self.set("initialized", True)
             self.set("lastRefresh", datetime.now(timezone.utc).isoformat())
+            self.set("incompleteList", None)
+        if plan["mode"] in ("all", "partial"):
+            self.set("initialized", True)
         self.set("refresh", None)
         return self.status()
 
@@ -503,6 +521,15 @@ class Database:
                 return self.status()
             if op == "collection.search":
                 return self.search(data)
+            if op == "diagnostics.load":
+                return self.get("diagnostics.latest")
+            if op == "diagnostics.save":
+                text = data.get("text")
+                if (not isinstance(text, str) or not text.startswith("MMRPGS diagnostic report\n")
+                        or len(text.encode("utf-8")) > 98_304):
+                    raise ValueError("The diagnostic report is missing its heading or is too large.")
+                self.set("diagnostics.latest", text)
+                return True
             if op == "refresh.begin":
                 return self._begin(data)
             if op == "refresh.playlist":

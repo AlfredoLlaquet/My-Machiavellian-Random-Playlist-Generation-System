@@ -14,13 +14,20 @@ export async function drawSongs(ui, { count, percent, checkPlayback }) {
   if (!Number.isInteger(count) || count < 1 || count > 5000) throw Error('Choose from 1 to 5,000 songs.');
   sampler.artistLimit(count, percent);
   const preferred = new Set(), rejected = new Set();
+  ui.progress?.({ 'Songs requested': count });
+  function finishDraw(draw) {
+    const limits = { 'Requested limit per artist': draw.limit, 'Most songs by one artist': draw.highest };
+    ui.progress?.({ 'Eligible songs': draw.eligible, 'Songs selected': draw.ids.length, ...limits });
+    if (draw.relaxed) ui.warn?.('Random Songs raised the limit per artist to fill the playlist.', limits);
+    return draw;
+  }
   for (;;) {
     await ui.checkpoint();
     ui.report('Drawing ' + number(count) + ' distinct songs from the saved collection…');
     const draw = await action(ui, 'draw', {
       count, hundredths: Math.round(percent * 100), preferred: [...preferred], rejected: [...rejected]
     });
-    if (!checkPlayback) return draw;
+    if (!checkPlayback) return finishDraw(draw);
     // A replacement may make the original quota attainable again. Keep
     // only the approved songs carried forward into this pass.
     const current = new Set(draw.ids);
@@ -33,10 +40,11 @@ export async function drawSongs(ui, { count, percent, checkPlayback }) {
       if (sampler.playbackStatus(await ui.post('player', { videoId: id }))) preferred.add(id);
       else {
         rejected.add(id);
+        ui.progress?.({ 'Unavailable songs found during playback checks': rejected.size });
         replace = true;
       }
     }
-    if (!replace) return { ...draw, rejected: rejected.size };
+    if (!replace) return finishDraw({ ...draw, rejected: rejected.size });
   }
 }
 
@@ -80,6 +88,7 @@ async function verifyOrder(ui, job) {
     if (delay) await ui.delay(delay);
     ui.report('Checking the order in “' + job.title + '”…');
     const rows = await sampler.readPlaylist(job.destination);
+    ui.progress?.({ 'Songs found in the new playlist': rows.length });
     if (rows.length > job.sent || rows.some((row, i) => row.id !== job.ids[i]))
       throw Error('The new playlist differs from the saved selection. No further songs were added.');
     if (rows.length >= job.confirmed && rows.length) return rows.length;
@@ -93,7 +102,9 @@ export async function finishListeningPlaylist(ui) {
     throw Error('The creation result is unknown. Look for “' + job.title + '” in YouTube Music.');
   validateListeningPlaylist(job, true);
   const { key, destination, ids } = job;
+  ui.progress?.({ 'Songs selected': ids.length, 'Songs confirmed': job.confirmed });
   let confirmed = await verifyOrder(ui, job);
+  ui.progress?.({ 'Songs confirmed': confirmed });
   while (confirmed < ids.length) {
     await ui.checkpoint();
     // Save the range before sending it. A replay must first check the
@@ -113,6 +124,7 @@ export async function finishListeningPlaylist(ui) {
     if (reply?.status !== 'STATUS_SUCCEEDED')
       throw Error('The last addition was not confirmed. Use Finish saved playlist to check it before continuing.');
     confirmed = pending.sent;
+    ui.progress?.({ 'Songs confirmed': confirmed });
     // Keep an acknowledged batch even if Firefox closes before the next
     // iteration or the last verification sees an outdated playlist.
     const saved = await action(ui, 'sampleAdvance', { key, destination, confirmed, acknowledged: true });
@@ -129,6 +141,11 @@ export async function listArtists(ui, minimum) {
     throw Error('Enter a positive whole number for the minimum song count.');
   ui.report('Counting distinct songs by album artist…');
   const result = await action(ui, 'list', { minimum });
+  const missing = {
+    'Songs without an assigned artist': result.unassigned, 'Songs with ambiguous artist names': result.ambiguous
+  };
+  ui.progress?.({ 'Minimum songs per artist': minimum, 'Qualifying artists': result.count, ...missing });
+  if (result.unassigned) ui.warn?.('List Artists could not assign some songs to an artist.', missing);
   const artists = [];
   while (artists.length < result.count) {
     await ui.checkpoint();
@@ -150,15 +167,24 @@ function hasError(value) {
 export async function subscribeArtists(ui, artists) {
   const parser = makeCollectionArtistsCore({});
   const result = { subscribed: 0, already: 0, unlinked: 0, errors: [] };
+  function reportSubscriptions() {
+    ui.progress?.({
+      'New subscriptions': result.subscribed, 'Existing subscriptions': result.already,
+      'Artists without links': result.unlinked, 'Failed subscription checks or requests': result.errors.length
+    });
+  }
   const channels = new Set(artists.map(a => a.channel).filter(Boolean));
   for (const [index, artist] of artists.entries()) {
     await ui.checkpoint();
     if (artist.channel) {
       result.already++;
+      reportSubscriptions();
       continue;
     }
     if (!profileId(artist.id)) {
       result.unlinked++;
+      ui.warn?.('List Artists skipped a subscription because the artist had no usable profile link.');
+      reportSubscriptions();
       continue;
     }
     ui.report('Checking subscriptions. ' + number(index + 1) + ' of ' + number(artists.length) + ' · ' + artist.name);
@@ -181,9 +207,13 @@ export async function subscribeArtists(ui, artists) {
     } catch (error) {
       if (error.canceled || error.fatal || error.httpStatus === 429 || error.offline) throw error;
       result.errors.push(artist.name + ' — ' + error.message);
+      ui.warn?.(channelId ? 'YouTube Music did not confirm a subscription.'
+        : 'List Artists could not check a subscription on the artist’s page.', {}, error);
+      reportSubscriptions();
       ui.report(result.errors.at(-1));
       continue;
     }
+    reportSubscriptions();
     await action(ui, 'subscribed', { id: artist.id, channel: channelId });
     artist.channel = channelId;
     channels.add(channelId);
@@ -202,10 +232,17 @@ function removalActions(batch) {
 }
 
 export async function removeDuplicates(ui, choice = null) {
+  let previousSkipped;
   for (;;) {
     await ui.checkpoint();
     const status = await action(ui, 'duplicates');
-    if (!status || !status.group) return status;
+    if (!status) return status;
+    reportDuplicates(ui, status);
+    if (!choice?.skip && previousSkipped !== undefined && status.skipped > previousSkipped) {
+      ui.warn?.('Delete Duplicates could not identify or remove every extra copy of a song.');
+    }
+    previousSkipped = status.skipped;
+    if (!status.group) return status;
     if (status.pending) throw Error('The previous removal needs a manual check.');
     const { group } = status;
     if (choice && choice.video !== group.video) return status;
@@ -233,13 +270,34 @@ export async function removeDuplicates(ui, choice = null) {
   }
 }
 
+function reportDuplicates(ui, status) {
+  ui.progress?.({
+    'Repeated songs found': status.total, 'Repeated songs reviewed': status.done,
+    'Extra entries removed': status.removed, 'Songs skipped or left incomplete': status.skipped
+  });
+}
+
+export async function checkSavedRemovals(ui, status) {
+  const { pending } = status;
+  if (!pending.refreshed) await ui.refreshPlaylist(pending.playlist);
+  await action(ui, 'removed', { key: pending.key, afterRefresh: true });
+  const checked = await action(ui, 'duplicates');
+  reportDuplicates(ui, checked);
+  if (checked.skipped > status.skipped)
+    ui.warn?.('Delete Duplicates could not confirm every removal after checking the playlist.');
+  ui.report('Checked the affected entries against the refreshed playlist. No deletion was repeated.');
+}
+
 export async function likeSongs(ui, fresh = false) {
   if (fresh) await action(ui, 'likesStart');
   let nextTime = 0;
   for (;;) {
     await ui.checkpoint();
     const row = await action(ui, 'nextLike');
-    if (!row || row.done) return row;
+    if (!row) return row;
+    ui.progress?.({ 'Songs liked': row.liked, 'Like requests skipped': row.skipped });
+    if (row.done) return row;
+    ui.progress?.({ 'Current playlist number': row.index + 1, 'Playlists to check': row.total });
     if (!videoId(row.video)) throw Error('The saved song has no usable video ID.');
     ui.report('Liking “' + row.title + '” in ' + row.playlistTitle + '. Playlist ' + (row.index + 1) +
       ' of ' + row.total + ' · ' + number(row.liked) + ' liked · ' + number(row.skipped) + ' skipped.');
@@ -253,6 +311,7 @@ export async function likeSongs(ui, fresh = false) {
       if (error.canceled || error.fatal || error.offline ||
           (!error.definite && ![400, 404].includes(error.httpStatus))) throw error;
       skipped = true;
+      ui.warn?.('YouTube Music rejected a Like request. Like Songs skipped that song.', {}, error);
       ui.report('Music rejected “' + row.title + '”. Skipping this song.');
     }
     // A successful dispatch counts as a like. Do not fetch the playlist.
@@ -446,6 +505,7 @@ function mountDuplicates(ui) {
     if (old && !(await ui.confirm('Restart the search? This clears saved choices and the memo. Removed entries stay removed.'))) return;
     await action(ui, 'duplicatesStart');
     const status = await action(ui, 'duplicates');
+    reportDuplicates(ui, status);
     ui.report('Found ' + number(status.total) + ' repeated video IDs in the saved collection.');
   }, 'primary');
   const memo = run('Download memo', async () => {
@@ -494,11 +554,8 @@ function mountDuplicates(ui) {
     if (pending) {
       detail.append(e('p', {}, 'The last removal was not confirmed. Check only “' + pending.title +
         '” (' + pending.playlist + '). The tool will leave any remaining copies alone.'),
-        row(run(pending.refreshed ? 'Check saved result' : 'Read and check this playlist', async () => {
-          if (!pending.refreshed) await ui.refreshPlaylist(pending.playlist);
-          await action(ui, 'removed', { key: pending.key, afterRefresh: true });
-          ui.report('Checked the affected entries against the refreshed playlist. No deletion was repeated.');
-        }, 'primary')));
+        row(run(pending.refreshed ? 'Check saved result' : 'Read and check this playlist',
+          () => checkSavedRemovals(ui, status), 'primary')));
       return;
     }
     if (group.keeper) {

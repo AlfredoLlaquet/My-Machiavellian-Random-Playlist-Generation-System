@@ -7,7 +7,8 @@ export function connectDatabase(port, account, lost) {
     if (!task) return;
     waiting.delete(reply.id);
     if (reply.ok) task.resolve(reply.result);
-    else task.reject(new Error(reply.error || 'The helper could not complete the request.'));
+    else task.reject(Object.assign(new Error(reply.error || 'The helper could not complete the request.'),
+      {nativeOperation: task.op, diagnostic: reply.diagnostic}));
   });
   port.onDisconnect.addListener(() => {
     closed = true;
@@ -21,7 +22,7 @@ export function connectDatabase(port, account, lost) {
     return new Promise((resolve, reject) => {
       if (closed) throw new Error('Reconnect to the local collection first.');
       const id = ++sequence;
-      waiting.set(id, {resolve, reject});
+      waiting.set(id, {resolve, reject, op});
       try { port.postMessage({id, account, op, data}); }
       catch (error) {
         waiting.delete(id);
@@ -31,7 +32,7 @@ export function connectDatabase(port, account, lost) {
   };
 }
 
-export async function connectMusic(tabId, checkpoint, delay) {
+export async function connectMusic(tabId, checkpoint, delay, observe) {
   if (!Number.isSafeInteger(tabId) || tabId <= 0 ||
       !(await browser.tabs.get(tabId)).url?.startsWith('https://music.youtube.com/'))
     throw new Error('Open MMRPGS from the toolbar in a signed-in YouTube Music tab.');
@@ -44,24 +45,31 @@ export async function connectMusic(tabId, checkpoint, delay) {
       throw Object.assign(new Error('The Music tab closed or reloaded. Reconnect before resuming.'), {fatal:true});
     }
     if (!reply) throw Object.assign(new Error('Reload the Music tab, then reconnect.'), {fatal:true});
-    if (reply.ok) return reply.result;
-    throw Object.assign(new Error(reply.error), {httpStatus:reply.httpStatus, fatal:reply.fatal, unsent:reply.unsent});
+    if (reply.ok) return reply;
+    throw Object.assign(new Error(reply.error), {httpStatus:reply.httpStatus, fatal:reply.fatal,
+      unsent:reply.unsent, metadata:reply.metadata});
   }
-  const {account} = await send({type:'connect'});
+  const {account} = (await send({type:'connect'})).result;
   if (!/^[a-f0-9]{64}$/.test(account)) throw new Error('Select an identifiable Music account first.');
   async function post(endpoint, body, options = {}) {
     const write = !!options.write;
     // Only read operations can be retried without consulting the operation's saved state.
     for (let attempt = 0; ; attempt++) {
       await checkpoint();
+      let reply;
+      const started = Date.now();
       try {
-        return await send({type:'music', account, endpoint, body, write, continuation:options.continuation});
+        reply = await send({type:'music', account, endpoint, body, write, continuation:options.continuation});
       } catch (error) {
+        observe?.(endpoint, body, options, attempt, Date.now() - started, null, error);
         if (error.httpStatus === 401 || error.httpStatus === 403) error.fatal = true;
         if (write || error.fatal || attempt >= 2 ||
             (error.httpStatus && ![408,429,500,502,503,504].includes(error.httpStatus))) throw error;
         await delay((attempt + 1) * (error.httpStatus === 429 ? 5000 : 1000));
+        continue;
       }
+      observe?.(endpoint, body, options, attempt, Date.now() - started, reply, null);
+      return reply.result;
     }
   }
   return {user:account, post, like:async videoId => {

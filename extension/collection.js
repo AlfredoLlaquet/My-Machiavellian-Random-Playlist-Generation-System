@@ -3,6 +3,32 @@ import {makeCollectionImporterCore, makeCollectionArtistsCore, parseMusicRow} fr
 const format = n => Number(n).toLocaleString('en-US');
 const record = ({id,title,number}) => ({id,title,number});
 const validId = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{2,150}$/.test(id);
+const mustStop = error => error.fatal || error.canceled || [401,403,429].includes(error.httpStatus) ||
+  globalThis.navigator?.onLine === false;
+
+async function discoverPlaylists(ui) {
+  let latest;
+  const core = makeCollectionImporterCore({
+    post:ui.post, progress:ui.report,
+    onCatalog: page => {
+      latest = page;
+      ui.progress?.({'Playlists found':page.scanned, 'Numbered playlists':page.playlists.length});
+    }
+  });
+  try {
+    return {found:await core.discover()};
+  } catch (error) {
+    // Only keep playlists from pages whose cards the reader could identify.
+    // Losing the next page says nothing about which saved playlists still exist.
+    if (mustStop(error) || !latest?.playlists.length || latest.complete) throw error;
+    return {found:latest, error};
+  }
+}
+
+function warnIncompleteList(ui, {scanned, matched, retained}, error, earlierDiscovery) {
+  ui.warn?.('MMRPGS could not read the next page of your library. This refresh uses the numbered playlists it found and keeps all other saved playlists.',
+    {'Playlists found':scanned, 'Numbered playlists':matched, 'Other saved playlists kept':retained}, error, earlierDiscovery);
+}
 
 export function playlistId(input) {
   input = input.trim();
@@ -60,6 +86,7 @@ export async function refreshPlaylist(ui, id) {
   await ui.checkpoint();
   await ui.db('refresh.begin', {mode:existing ? 'selected' : 'add',playlists:[{id,title}]});
   await ui.db('refresh.playlist', data);
+  ui.progress?.({'Playlists saved':1});
   await ui.db('refresh.finish');
   ui.report('Saved ' + title + ' with ' + format(data.count) + ' entries.');
 }
@@ -67,31 +94,48 @@ export async function refreshPlaylist(ui, id) {
 export async function refreshCollection(ui, mode, selection = []) {
   const previous = await ui.db('collection.status');
   let plan = previous.refresh;
-  if (mode !== 'resume') {
+  if (mode === 'resume') {
+    if (plan?.mode === 'partial') warnIncompleteList(ui, previous.incompleteList, null, plan.discoveryDetails);
+  } else {
     if (plan) throw new Error('Resume or end the unfinished refresh before starting another.');
-    let playlists;
+    let playlists, discovery;
     if (mode === 'selected') {
       playlists = previous.playlists.filter(p => selection.includes(p.id)).map(record);
       if (!playlists.length) throw new Error('Select at least one playlist to refresh.');
     } else {
       if (!['list','all'].includes(mode)) throw new Error('Choose a collection refresh.');
-      const core = makeCollectionImporterCore({post:ui.post, progress:ui.report});
-      const found = await core.discover();
-      if (!found.complete) throw new Error('The playlist list is incomplete. Your saved collection is unchanged.');
+      discovery = await discoverPlaylists(ui);
+      const {found} = discovery;
       playlists = found.playlists.map(record);
+      if (!playlists.length) {
+        const message = "No numbered playlists were found. Check the Music account and names such as Alfredo's __I__.";
+        if (!found.complete || mode !== 'all' || previous.playlists.length)
+          throw new Error(message + ' Your saved collection is unchanged.');
+        if (!await ui.confirm(message + ' Start an empty collection for Add Songs?')) {
+          ui.report('Your saved collection is unchanged.');
+          return false;
+        }
+      }
       const ids = new Set(playlists.map(p => p.id));
       const removed = previous.playlists.filter(p => !ids.has(p.id));
-      if (!playlists.length || removed.length) {
-        const warning = (playlists.length ? 'Found ' + playlists.length + ' numbered playlists.' :
-          "No numbered playlists were found. Check the Music account and names such as Alfredo's __I__.") +
-          (removed.length ? ' This refresh would remove ' + removed.length +
-            ' saved playlists from your computer, including ' + removed.slice(0,3).map(p => p.title).join(', ') +
-            '. YouTube Music would stay unchanged.' : '') + ' Continue?';
+      if (found.complete && removed.length) {
+        const warning = 'Found ' + playlists.length + ' numbered playlists. This refresh would remove ' + removed.length +
+          ' saved playlists from your computer, including ' + removed.slice(0,3).map(p => p.title).join(', ') +
+          '. YouTube Music would stay unchanged. Continue?';
         if (!await ui.confirm(warning)) { ui.report('Your saved collection is unchanged.'); return false; }
       }
     }
     await ui.checkpoint();
-    plan = (await ui.db('refresh.begin', {mode, playlists})).refresh;
+    const request = {mode, playlists};
+    const incomplete = discovery && !discovery.found.complete;
+    if (incomplete) {
+      request.mode = mode === 'list' ? 'partial-list' : 'partial';
+      request.scanned = discovery.found.scanned;
+      if (mode === 'all') request.discoveryDetails = ui.discoveryDetails?.(discovery.error);
+    }
+    const status = await ui.db('refresh.begin', request);
+    if (incomplete) warnIncompleteList(ui, status.incompleteList, discovery.error);
+    plan = status.refresh;
     if (mode === 'list') {
       ui.report('Saved ' + format(playlists.length) + ' playlist names. No songs were read.');
       return false;
@@ -100,34 +144,45 @@ export async function refreshCollection(ui, mode, selection = []) {
   if (!plan) throw new Error('There is no unfinished refresh.');
   const failed = [];
   let done = plan.total - plan.remaining.length;
+  ui.progress?.({'Playlists saved':done, 'Playlists in this refresh':plan.total});
   for (const source of plan.remaining) {
     await ui.checkpoint();
-    const label = (done + 1) + ' of ' + plan.total + ' · ' + source.title;
+    const label = (done + failed.length + 1) + ' of ' + plan.total + ' · ' + source.title;
     ui.report('Reading playlist ' + label);
     let data;
     try {
       data = await readOne(ui, source.id, label);
     } catch (reason) {
-      if (reason.fatal || reason.canceled || reason.httpStatus === 429 || globalThis.navigator?.onLine === false) throw reason;
+      if (mustStop(reason)) throw reason;
       failed.push(source.title + ' · ' + reason.message);
+      ui.progress?.({'Failed playlist reads':failed.length});
+      ui.warn?.('MMRPGS could not finish reading a playlist. Resume the refresh to retry unfinished reads.',
+        {'Playlists saved':done, 'Failed playlist reads':failed.length}, reason);
       ui.report(failed.at(-1));
       if (failed.length === 3) break;
       continue;
     }
     await ui.db('refresh.playlist', data);
     done++;
+    ui.progress?.({'Playlists saved':done, 'Playlists in this refresh':plan.total});
   }
   if (failed.length)
     throw new Error('Saved ' + done + ' of ' + plan.total + ' playlists. Resume to retry unfinished reads. ' + failed.join(' / '));
+  await ui.checkpoint();
   const status = await ui.db('refresh.finish');
   ui.report('Saved ' + format(status.songs) + ' distinct songs in ' + format(status.playlists.length) + ' playlists.');
-  return plan.mode === 'all';
+  return plan.mode === 'all' || plan.mode === 'partial';
 }
 
 export async function resolveAlbums(ui) {
   const core = makeCollectionArtistsCore({});
   const {unresolved} = await ui.db('collection.status');
   let done = 0, missing = 0;
+  function missingArtist(error) {
+    missing++;
+    // Keep the first affected reply in the report and count the rest in progress.
+    if (missing === 1) ui.warn?.('YouTube Music did not identify an artist for one or more albums.', {}, error);
+  }
   while (true) {
     await ui.checkpoint();
     const batch = await ui.db('albums.pending', {limit:24});
@@ -140,10 +195,13 @@ export async function resolveAlbums(ui) {
         const {id} = batch.shift();
         try {
           const info = core.parseAlbum(await ui.post('browse', {browseId:id}));
-          if (!info.artist && !info.various) missing++;
+          if (!info.artist && !info.various) missingArtist();
           results.push({id,...info});
         } catch (error) {
-          if (error.httpStatus === 404) { results.push({id,artist:null,various:false}); missing++; }
+          if (error.httpStatus === 404 && !mustStop(error)) {
+            results.push({id,artist:null,various:false});
+            missingArtist(error);
+          }
           else failure = error;
         }
       }
@@ -151,7 +209,13 @@ export async function resolveAlbums(ui) {
     await Promise.all([worker(),worker(),worker()]);
     if (results.length) await ui.db('albums.save', {albums:results});
     done += results.length;
-    if (failure) throw failure;
+    ui.progress?.({'Albums processed':done, 'Albums without an identifiable artist':missing});
+    if (failure) {
+      if (!failure.canceled)
+        ui.warn?.('MMRPGS could not finish reading album credits. Use Read missing album credits in Collection to continue.',
+          {'Albums processed':done, 'Albums remaining':unresolved - done}, failure);
+      throw failure;
+    }
   }
   ui.report('Finished reading album credits. ' + format(done) + ' albums processed. ' +
     format(missing) + ' without an identifiable album artist.');
@@ -291,9 +355,15 @@ export function mountCollection(ui) {
         }
       },'danger')) : row(button('Refresh entire collection',()=>read('all'),'primary'));
     operations.replaceChildren(e('h2',{},heading),note(detail),refresh);
+    if (status.incompleteList) {
+      const {scanned, matched, retained} = status.incompleteList;
+      operations.append(note('YouTube Music may have more playlists. MMRPGS inspected ' + format(scanned) +
+        ' and found ' + format(matched) + ' with numbered names.' + (retained ? ' It kept ' + format(retained) +
+        (retained === 1 ? ' other saved playlist.' : ' other saved playlists.') : '')));
+    }
     if (status.lastRefresh) operations.append(note('Last full playlist read · ' + new Date(status.lastRefresh).toLocaleString()));
     if (status.hidden) operations.append(note('YouTube Music counted ' + format(status.hidden) + ' entries it did not display. They still occupy playlist space.'));
-    if (!plan || plan.mode === 'all') operations.append(e('label',{},includeAlbums,
+    if (!plan || plan.mode === 'all' || plan.mode === 'partial') operations.append(e('label',{},includeAlbums,
       ' Read album credits after a full refresh. This can take hours. You can finish later.'));
     if (!plan && status.unresolved) operations.append(row(button('Read missing album credits',()=>resolveAlbums(ui)),
       note(format(status.unresolved) + ' albums left for List Artists.')));

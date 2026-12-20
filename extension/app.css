@@ -64,9 +64,25 @@ summary{color:var(--teal)}
 details[open] summary{margin-bottom:12px}
 footer{position:fixed;z-index:5;bottom:0;left:var(--side);right:0;gap:12px;background:white;padding:15px clamp(24px,4vw,70px);border-top:1px solid var(--line);font-size:14px;min-height:64px}
 footer .row{flex-shrink:0}
-#message{flex:1;overflow-wrap:anywhere;max-height:18vh;overflow:auto}
+.status{flex:1;min-width:0;overflow-wrap:anywhere;max-height:22vh;overflow:auto}
+#running-warning{margin-top:5px;color:#724219;background:#fff9ec;border-left:3px solid #bc7835;padding:4px 9px}
 footer[data-state=circle-x]{color:var(--red);background:#fff3ee}
 footer[data-state=triangle-alert]{color:#724219;background:#fff9ec}
+#latest-report{background:transparent;text-align:left;padding:6px 0;color:#ffe0c1;border:0;text-decoration:underline;text-underline-offset:3px;font-size:13px}
+#diagnostic{width:min(840px,94vw);padding:22px;border:1px solid var(--line);border-radius:14px;color:var(--ink)}
+#diagnostic::backdrop{background:#102e2db3}
+#close-report{margin-left:auto}
+#report-text{height:46vh;font:13px/1.5 monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+footer:has(#report-actions:not([hidden])){flex-wrap:wrap;max-height:48vh;overflow:auto}
+#report-actions{width:100%}
+body:has(#report-actions:not([hidden])) main{padding-bottom:min(52vh,340px)}
+#report-actions button:not(.primary){color:var(--ink)}
+@media(min-width:761px){
+  body{height:100vh;display:flex;flex-direction:column}
+  main,body:has(#report-actions:not([hidden])) main{flex:1;overflow:auto;padding-bottom:38px;max-width:none}
+  main>.heading,main>#start,main>#sections{max-width:1310px}
+  footer{position:static;flex-shrink:0;margin-left:var(--side)}
+}
 @media(max-width:980px){
   :root{--side:204px}
   .stats{grid-template-columns:1fr 1fr}

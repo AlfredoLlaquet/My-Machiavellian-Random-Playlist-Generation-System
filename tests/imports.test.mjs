@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {scanArtists, addFromCatalog} from '../extension/imports.js';
+import {scanArtists, addFromCatalog, checkSavedAdditions} from '../extension/imports.js';
 import {refreshPlaylist} from '../extension/collection.js';
+import {createReport} from '../extension/diagnostics.js';
 import {nativeFixture as fixture} from './native-fixture.mjs';
 
 const video = i => 'v' + String(i).padStart(10, '0');
@@ -40,8 +41,16 @@ const added = actions => ({status: 'STATUS_SUCCEEDED', playlistEditResults: acti
   playlistEditVideoAddedResultData: {videoId: a.addedVideoId, setVideoId: 'entry-' + a.addedVideoId}
 }))});
 
+function recordDiagnostics(ui) {
+  const counts = {}, warnings = [];
+  ui.progress = values => Object.assign(counts, values);
+  ui.warn = (message, values, error) => warnings.push({message, values, status: error?.httpStatus});
+  return {counts, warnings};
+}
+
 test('After playlist creation, a restart resumes from disk without reading artists or the collection', async t => {
   const ui = await fixture(t);
+  const {counts, warnings} = recordDiagnostics(ui);
   const calls = [];
   ui.post = async (endpoint, body) => {
     calls.push(endpoint + '/' + (body.browseId || ''));
@@ -54,6 +63,9 @@ test('After playlist creation, a restart resumes from disk without reading artis
   const last = await scanArtists(ui, first);
   assert.equal(last.found, 55);
   await assert.rejects(addFromCatalog(ui, last.id), /editable/);
+  assert.equal(counts['Playlists created'], 1);
+  assert.equal(counts['Songs in the latest batch'], 50);
+  assert.equal(counts['Songs left to add'], 55);
   assert.deepEqual(calls, ['browse/' + first, 'browse/MPRE_one', 'playlist/create/', 'browse/edit_playlist/']);
   await ui.restart();
   assert.equal((await ui.db('imports.status')).destination.id, 'PLone');
@@ -69,10 +81,56 @@ test('After playlist creation, a restart resumes from disk without reading artis
   assert.deepEqual(batches, [50, 5]);
   assert.equal((await ui.db('collection.status')).eligible, 55);
   assert.equal((await ui.db('collection.search', {query: 'A record'})).rows[0].title, 'Song 0');
+  assert.equal(counts['Songs added'], 55);
+  assert.equal(counts['Songs left to add'], 0);
+  assert.deepEqual(warnings, []);
+});
+
+test('Add Songs reports each missing artist without copying names, channel IDs or Music responses', async t => {
+  const ui = await fixture(t);
+  const report = createReport('Add Songs', 'Add missing songs', {});
+  ui.warn = report.warn;
+  ui.progress = report.progress;
+  ui.post = async (endpoint, {browseId}) => {
+    if (endpoint === 'search') return {contents: {musicShelfRenderer: {contents: []}}};
+    if (browseId === first) throw Object.assign(Error('Private Music response'), {httpStatus: 404});
+    return profile(second, 'Private artist', []);
+  };
+  const last = await scanArtists(ui, 'Private search, ' + first + ', ' + second);
+  assert.equal(last.matched, 1);
+  const text = report.render('Finished with warnings');
+  assert.equal(report.warnings, 2);
+  assert.match(text, /Names and channel IDs processed: 3/);
+  assert.match(text, /no exact match for a requested artist name/);
+  assert.match(text, /profile could not be found/);
+  assert.match(text, /HTTP 404/);
+  assert.doesNotMatch(text, /Private|UC[A-B]+/);
+});
+
+test('an unfinished lookup and a successful addition without entry IDs have different warnings', async t => {
+  const ui = await fixture(t);
+  const {warnings} = recordDiagnostics(ui);
+  ui.post = async () => { throw Object.assign(Error('Page unavailable'), {httpStatus: 503}); };
+  assert.equal(await scanArtists(ui, first), null);
+  assert.equal(warnings[0].message, 'Add Songs could not finish looking up a requested artist.');
+  assert.equal(warnings[0].status, 503);
+  ui.post = async (endpoint, {browseId}) => {
+    if (browseId === first) return profile(first, 'Artist', ['MPRE_one']);
+    if (browseId === 'MPRE_one') return album([track(0, first, 'Artist')]);
+    if (endpoint === 'playlist/create') return {playlistId: 'PLone'};
+    if (endpoint === 'browse/edit_playlist') return {status: 'STATUS_SUCCEEDED'};
+    throw Error('Unexpected request.');
+  };
+  const last = await scanArtists(ui);
+  assert.equal((await addFromCatalog(ui, last.id)).added, 1);
+  assert.equal(warnings[1].message, 'YouTube Music confirmed the additions but omitted some playlist entry IDs.');
+  assert.deepEqual(warnings[1].values, {'Entries without IDs in this batch': 1});
+  assert.equal((await ui.db('imports.status')).pending, null);
 });
 
 test('A failed release holds the draft apart from the last completed scan and only that release is retried', async t => {
   const ui = await fixture(t);
+  const {counts, warnings} = recordDiagnostics(ui);
   ui.post = async () => profile(first, 'Empty catalog', []);
   const previous = await scanArtists(ui, first);
   ui.post = async (_, {browseId}) => {
@@ -81,6 +139,9 @@ test('A failed release holds the draft apart from the last completed scan and on
     throw Error('Temporary error.');
   };
   assert.equal(await scanArtists(ui, first), null);
+  assert.equal(warnings[0].message, 'Add Songs could not finish reading a release.');
+  assert.equal(counts['Releases read'], 1);
+  assert.equal(counts['Releases found'], 2);
   await ui.restart();
   const status = await ui.db('imports.status');
   assert.equal(status.last.id, previous.id);
@@ -96,6 +157,7 @@ test('A failed release holds the draft apart from the last completed scan and on
 
 test('A direct ID keeps a saved name exclusion, and a text-only namesake cannot claim a compilation track', async t => {
   const ui = await fixture(t);
+  const {warnings} = recordDiagnostics(ui);
   const name = 'Search, Me';
   ui.post = async (endpoint, {browseId}) => {
     if (endpoint === 'search') return {contents: {musicShelfRenderer: {contents: [card(name, first), card(name, second)]}}};
@@ -118,10 +180,12 @@ test('A direct ID keeps a saved name exclusion, and a text-only namesake cannot 
   assert.equal(again.found, 1);
   assert.equal((await ui.db('imports.tracks', {job: again.id}))[0].id, video(1));
   assert.ok((await ui.db('imports.choices')).every(p => !p.included));
+  assert.deepEqual(warnings, []);
 });
 
 test('A lost reply keeps the exact batch pending. Neither cancel nor resume replays the write', async t => {
   const ui = await fixture(t);
+  const {counts, warnings} = recordDiagnostics(ui);
   let edits = 0;
   ui.post = async (endpoint, {browseId}) => {
     if (browseId === first) return profile(first, 'Artist', ['MPRE_one']);
@@ -141,6 +205,19 @@ test('A lost reply keeps the exact batch pending. Neither cancel nor resume repl
   const {pending} = await ui.db('imports.status');
   assert.deepEqual(pending.ids, [video(0)]);
   assert.equal(pending.id, 'PLone');
+  ui.refreshPlaylist = async id => {
+    assert.equal(id, 'PLone');
+    await ui.db('refresh.begin', {mode: 'selected', playlists: [{id, title: "Alfredo's __I__"}]});
+    await ui.db('refresh.playlist', {id, owned: true, rows: []});
+    await ui.db('refresh.finish');
+  };
+  await checkSavedAdditions(ui, last, pending);
+  assert.equal(edits, 1);
+  assert.equal(counts['Songs left to add'], 1);
+  assert.deepEqual(warnings.map(issue => issue.message), [
+    'The playlist did not contain every song from the last batch.'
+  ]);
+  assert.deepEqual(warnings[0].values, {'Songs missing from the batch': 1});
 });
 
 test('Verified aliases keep both release routes, a continuation, and a single distinct song count', async t => {
@@ -176,6 +253,7 @@ test('Verified aliases keep both release routes, a continuation, and a single di
 
 test('A malformed artist link never causes an implicit collection playlist read', async t => {
   const ui = await fixture(t);
+  const {warnings} = recordDiagnostics(ui);
   const playlist = {id: 'PLone', title: "Alfredo's __I__"};
   await ui.db('refresh.begin', {mode: 'all', playlists: [playlist]});
   await ui.db('refresh.playlist', {id: playlist.id, owned: true, rows: []});
@@ -191,6 +269,7 @@ test('A malformed artist link never causes an implicit collection playlist read'
   assert.deepEqual(pages, [first]);
   const {scan, last} = await ui.db('imports.status');
   assert.equal(last, null);
+  assert.equal(warnings[0].message, 'Add Songs could not read the list of releases for an artist.');
   assert.match((await ui.db('imports.issues', {job: scan.id}))[0].detail, /did not read/);
 });
 

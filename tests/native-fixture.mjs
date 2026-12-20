@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 
 // Use the actual native messaging protocol and an isolated SQLite file. Only
 // YouTube Music is simulated. No profile, saved account or network is used.
-export async function nativeFixture(t) {
+export async function nativeFixture(t, {initialize = true} = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'mmrpgs-fixture-'));
   let child;
   async function close() {
@@ -53,7 +53,9 @@ export async function nativeFixture(t) {
   const ui = {restart, checkpoint() {}, report() {}, post() {throw Error('Unexpected request.');}};
   await restart();
   t.after(async () => {await close(); await rm(directory, {recursive: true, force: true});});
-  await ui.db('refresh.begin', {mode: 'all', playlists: []});
-  await ui.db('refresh.finish');
+  if (initialize) {
+    await ui.db('refresh.begin', {mode: 'all', playlists: []});
+    await ui.db('refresh.finish');
+  }
   return ui;
 }

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
 import zipfile
 
 
@@ -64,12 +65,19 @@ class Music(http.server.BaseHTTPRequestHandler):
         assert self.headers["Authorization"].startswith("SAPISIDHASH ")
         assert "SAPISID=fixture" in self.headers["Cookie"]
         endpoint = self.path.split("?")[0].removeprefix("/youtubei/v1/")
-        request = body.get("browseId", endpoint)
+        continuation = parse_qs(urlsplit(self.path).query).get("continuation")
+        request = "library continuation" if continuation else body.get("browseId", endpoint)
         self.server.calls.append(request)
         print("Music request", request, flush=True)
         if request == "FEmusic_liked_playlists":
-            data = {"contents": {"gridRenderer": {"items": [{"gridPlaylistRenderer": {
-                "title": {"simpleText": TITLE}, "playlistId": "PLsource"}}]}}}
+            cards = [{"gridPlaylistRenderer": {"title": {"simpleText": TITLE}, "playlistId": "PLsource"}}]
+            cards.extend({"gridPlaylistRenderer": {"title": {"simpleText": "Unrelated"},
+                          "playlistId": "PLprivate" + str(i)}} for i in range(423))
+            data = {"contents": {"gridRenderer": {"items": cards, "continuations": [
+                {"nextContinuationData": {"continuation": "private-token"}}]}}}
+        elif request == "library continuation":
+            assert continuation == ["private-token"]
+            data = {"continuationContents": {"gridContinuation": {}}}
         elif request in ("VLPLsource", "VLPLdraw"):
             identifier = request[2:]
             videos = self.server.draw if identifier == "PLdraw" else [VIDEO]
@@ -180,46 +188,97 @@ def make_test_extension(home, site, first):
         # script execution in privileged pages, including extension tabs.
         package.writestr("fixture.js", """
         const get = selector => document.querySelector(selector);
-        async function until(condition, expectedFailure=false) {
+        async function until(condition, expectedFailure=false, label="the expected dashboard state") {
           for (let i=0; i<600; i++) {
             if (!expectedFailure && get("footer").dataset.state === "circle-x") throw Error(get("#message").textContent);
             if (condition()) return;
             await new Promise(resolve => setTimeout(resolve, 100));
           }
-          throw Error("Timed out. " + document.body.innerText);
+          throw Error("Timed out waiting for " + label + ". " + document.body.innerText);
         }
         async function run() {
           await until(() => !get("#sections").hidden);
-          if (FIRST_RUN) get("#collection button.primary").click();
+          let warnedWhileReading = false;
+          if (FIRST_RUN) {
+            const notice = get("#running-warning");
+            new MutationObserver(() => {
+              if (!get("#process").hidden && !notice.hidden && notice.textContent.includes("next page"))
+                warnedWhileReading = true;
+            }).observe(notice, {childList:true});
+            get("#collection button.primary").click();
+          }
           await until(() => get("#collection table")?.textContent.includes("Test song"));
-          const visit = name => get('nav [aria-controls="' + name + '"]').click();
           const button = label => Array.from(document.querySelectorAll("button")).find(
             b => b.textContent === label && !b.disabled && b.getClientRects().length);
-          visit("imports");
+          async function visit(name, label) {
+            const tab = get('nav [aria-controls="' + name + '"]');
+            await until(() => get("#process").hidden && !tab.disabled, false, "navigation to " + name);
+            tab.click();
+            await until(() => !get("#" + name).hidden && button(label), false, label);
+          }
+          function checkReport(...expected) {
+            get("#latest-report").click();
+            const text = get("#report-text").value;
+            if (!get("#diagnostic").open || !expected.every(phrase => text.includes(phrase)))
+              throw Error("Unexpected report. " + text);
+            if (/PLsource|PLprivate|PLnew|private-token|SAPISID|isolated-test|Test artist|TEST_ARTIST|v123456789|Alfredo's/.test(text))
+              throw Error("Private data in a diagnostic report.");
+            get("#close-report").click();
+            return text;
+          }
           if (FIRST_RUN) {
-            await until(() => button("Add missing songs"));
+            if (!warnedWhileReading || !get("#running-warning").hidden)
+              throw Error("The refresh did not display the warning while reading playlists.");
+            if (get("footer").dataset.state !== "triangle-alert" || get("#report-actions").hidden)
+              throw Error("An incomplete list needs a visible warning and diagnostic controls.");
+            const expected = checkReport("Playlists found: 424","Numbered playlists: 1","gridContinuation",
+              "items missing","HTTP 200","Playlists saved: 1");
+            let copied, downloaded;
+            // Capture the data at the browser boundary without changing the desktop clipboard or downloads.
+            Object.defineProperty(navigator.clipboard, "writeText", {value:async text => {copied = text;}});
+            const original = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function() {
+              if (!this.download.endsWith(".txt") || !this.href.startsWith("blob:")) throw Error("Invalid download");
+              downloaded = this.download;
+            };
+            const makeURL = URL.createObjectURL;
+            let contents;
+            URL.createObjectURL = blob => {contents = blob.text(); return makeURL(blob);};
+            button("Copy diagnostic report").click();
+            button("Save diagnostic report as a text file").click();
+            HTMLAnchorElement.prototype.click = original;
+            URL.createObjectURL = makeURL;
+            if (!downloaded || await contents !== expected || copied !== expected)
+              throw Error("The shared report differs from the preview.");
+          } else checkReport("Tool: Add Songs", "HTTP 403", "Result: Failed");
+          await visit("imports", FIRST_RUN ? "Add missing songs" : "Resume additions");
+          if (FIRST_RUN) {
             get("#import-artists").value = "TEST_ARTIST";
             button("Add missing songs").click();
             await until(() => get("#message").textContent.includes("403") && button("Resume additions"), true);
+            if (get("#report-actions").hidden || get("footer").dataset.state !== "circle-x")
+              throw Error("The failed write needs diagnostic controls.");
+            checkReport("Tool: Add Songs", "HTTP 403", "Result: Failed", "browse/edit_playlist");
           } else {
-            await until(() => button("Resume additions"));
             button("Resume additions").click();
-            await until(() => get("#imports").textContent.includes("0 remaining"));
-            visit("artists");
+            await until(() => get("#process").hidden && get("#imports").textContent.includes("0 remaining"));
+            if (!get("#report-actions").hidden) throw Error("The retry should have succeeded.");
+            checkReport("Tool: Add Songs", "HTTP 403");
+            await visit("artists", "List artists");
             get("#artists input[type=number]").value = "1";
             get("#artists input[type=checkbox]").checked = false;
             button("List artists").click();
             await until(() => get("#artists table")?.textContent.includes("Test artist"));
-            visit("duplicates");
+            await visit("duplicates", "Find duplicates");
             button("Find duplicates").click();
             await until(() => get("#message").textContent.includes("Found 0"));
-            visit("likes");
+            await visit("likes", "Start liking songs");
             button("Start liking songs").click();
             await until(() => get("#message").textContent.includes("1 song liked"));
-            visit("random");
+            await visit("random", "Create playlist");
             get("#random input[type=number]").value = "2";
-            get("#random button.primary").click();
-            await until(() => get("#message").textContent.includes("Created"));
+            button("Create playlist").click();
+            await until(() => get("#process").hidden && get("#message").textContent.includes("Created"));
           }
         }
         const report = body => fetch("TEST_SITE/result", {method:"POST", body});
@@ -255,7 +314,7 @@ def check_browser(home, site, archive, server, first):
         if result != "success":
             raise RuntimeError(result)
         print("Connected through Firefox.", flush=True)
-        expected = ["FEmusic_liked_playlists", "VLPLsource", ARTIST, "MPRE_one",
+        expected = ["FEmusic_liked_playlists", "library continuation", "VLPLsource", ARTIST, "MPRE_one",
                     "playlist/create", "browse/edit_playlist"]
         if not first:
             expected += ["browse/edit_playlist", "like/like", "playlist/create", "VLPLdraw"]
@@ -287,7 +346,7 @@ def main():
                 check_browser(home, site, archive, server, first)
         finally:
             server.shutdown()
-    print("Firefox resumed additions and ran all five tools without rereading the collection.")
+    print("Firefox verified diagnostic reports, resumed additions and ran all five tools without rereading the collection.")
 
 
 if __name__ == "__main__":

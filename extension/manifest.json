@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "MMRPGS · Music Collection",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Manage numbered YouTube Music playlists and draw listening playlists from a collection stored on your computer.",
   "browser_specific_settings": {
     "gecko": {

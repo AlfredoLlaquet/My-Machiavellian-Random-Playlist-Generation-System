@@ -14,6 +14,7 @@ FILES = [
     "extension/manifest.json", "extension/record.svg", "extension/background.js",
     "extension/app.html", "extension/app.js", "extension/app.css", "extension/music.js",
     "extension/connection.js", "extension/collection.js", "extension/imports.js",
+    "extension/diagnostics.js", "extension/report-messages.js",
     "extension/actions.js", "extension/cores.js", "extension/icons/LICENSE.txt",
     "native/install.py", "native/host.py", "native/database.py", "native/imports.py", "native/actions.py",
 ]
@@ -35,6 +36,9 @@ and replace the example folder with your own.
     python3.11 native/install.py --directory "$HOME/Music/Collection"
 
 You only need to run the installer once per version. Firefox starts the helper.
+When updating from 3.0.0, close the old dashboard first and install the new
+helper as above. It will keep the existing database and folder setting.
+Remove the old temporary extension or restart Firefox before loading this one.
 
 Each time you start Firefox, open about:debugging#/runtime/this-firefox
 and choose Load Temporary Add-on. Select extension/manifest.json inside the
@@ -45,6 +49,10 @@ Leave that Music tab open while using the dashboard.
 The first time, choose Refresh entire collection in Collection.
 After that, MMRPGS uses your local copy until you request a refresh.
 Open Add Songs to resume an interrupted artist scan or the last additions.
+If Music cannot confirm that it returned every playlist, MMRPGS keeps the
+playlists it found and any previously saved ones. Read the warning when done.
+After a warning or error you can copy the diagnostic report or save it as
+a text file. Latest diagnostic report opens the last one for this account.
 
 Read the full instructions, including how to recover from an interrupted edit,
 at https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System

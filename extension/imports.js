@@ -135,24 +135,41 @@ export async function scanArtists(ui, request, replace) {
   if (!scan) throw problem('There is no unfinished artist scan.');
   const job = scan.id;
   let failed = false;
+  function reportScan() {
+    ui.progress?.({
+      'Names and channel IDs requested': scan.requested, 'Names and channel IDs processed': scan.resolved,
+      'Artists read': scan.artistsRead, 'Releases found': scan.releases,
+      'Releases read': scan.releasesRead, 'Distinct songs found': scan.found
+    });
+  }
+  reportScan();
   async function stage(stage, item, label, load) {
     await ui.checkpoint();
     let result;
     try {
       result = await load();
+      if (result.warning) ui.warn?.('YouTube Music found no exact match for a requested artist name.');
     } catch (error) {
       if (error.canceled || (error.fatal && !error.retryCatalog)) throw error;
       const message = label + ' — ' + error.message;
       if (stage === 'input' && ([404, 410].includes(error.httpStatus) ||
           /No identifiable YouTube Music artist profile|Channel ID not found/.test(error.message))) {
         result = {profiles: [], warning: message};
+        ui.warn?.('Add Songs skipped a requested artist whose profile could not be found.', {}, error);
       } else {
         failed = true;
         result = {error: message};
+        const reason = {
+          input: 'Add Songs could not finish looking up a requested artist.',
+          artist: 'Add Songs could not read the list of releases for an artist.',
+          release: 'Add Songs could not finish reading a release.'
+        };
+        ui.warn?.(reason[stage], {}, error);
       }
       ui.report(message);
     }
     scan = await ui.db('imports.stage', {job, stage, item, ...result});
+    reportScan();
     if (core.artistPages) {
       while (core.artistPages.size > 128) core.artistPages.delete(core.artistPages.keys().next().value);
     }
@@ -175,6 +192,7 @@ export async function scanArtists(ui, request, replace) {
   };
   if (failed || scan.undecided) return pause();
   const artists = selectedArtists(core, profiles);
+  ui.progress?.({'Artists selected': artists.length});
   const byId = new Map(artists.map(a => [a.id, a]));
   for (let after = ''; ; ) {
     const pending = await ui.db('imports.artists', {job, channels: [...byId.keys()], after});
@@ -221,8 +239,16 @@ export async function scanArtists(ui, request, replace) {
   if (failed) return pause();
   await ui.checkpoint();
   const last = await ui.db('imports.finish', {job});
+  reportAdditions(ui, last);
   ui.report('Artist scan saved. ' + format(last.remaining) + ' songs to add.');
   return last;
+}
+
+function reportAdditions(ui, last) {
+  ui.progress?.({
+    'Songs already in the collection': last.existing, 'Songs added': last.added,
+    'Songs left to add': last.remaining, 'Playlists created': last.created
+  });
 }
 
 function readTokens(response, ids) {
@@ -251,12 +277,14 @@ export async function addFromCatalog(ui, job) {
     const pending = await ui.db('imports.prepare', {job});
     if (!pending) {
       const {last} = await ui.db('imports.status');
+      reportAdditions(ui, last);
       ui.report('Finished. Added ' + format(last.added) + ' songs. ' + format(last.existing) +
         ' were already in the collection.');
       return last;
     }
     const reference = {job, token: pending.token};
     const creating = pending.kind === 'create';
+    ui.progress?.({'Songs in the latest batch': creating ? 0 : pending.ids.length});
     ui.report(creating ? 'Creating ' + pending.title : 'Adding ' + pending.ids.length + ' songs to ' + pending.title);
     let response;
     try {
@@ -274,8 +302,27 @@ export async function addFromCatalog(ui, job) {
     if (creating && !response?.playlistId) throw problem('YouTube Music did not return the new playlist address.');
     const data = creating ? {id: response.playlistId} : {tokens: readTokens(response, pending.ids)};
     const last = await ui.db('imports.confirm', {...reference, ...data});
+    reportAdditions(ui, last);
+    const missing = creating ? 0 : pending.ids.length - Object.keys(data.tokens).length;
+    if (missing > 0) {
+      ui.warn?.('YouTube Music confirmed the additions but omitted some playlist entry IDs.', {
+        'Entries without IDs in this batch': missing
+      });
+    }
     ui.report('Added ' + format(last.added) + ' songs. ' + format(last.remaining) + ' left.');
   }
+}
+
+export async function checkSavedAdditions(ui, last, pending) {
+  await ui.refreshPlaylist(pending.id);
+  const next = await ui.db('imports.resolve', {job: last.id, token: pending.token});
+  reportAdditions(ui, next);
+  const found = next.added - last.added;
+  if (found < pending.ids.length) ui.warn?.('The playlist did not contain every song from the last batch.', {
+    'Songs missing from the batch': pending.ids.length - found
+  });
+  ui.report(format(found) + ' of the ' + pending.ids.length +
+    ' songs in the last batch were found. ' + format(next.remaining) + ' songs remain.');
 }
 
 export function mountImports(ui) {
@@ -397,6 +444,7 @@ export function mountImports(ui) {
         next.disabled = offset + page.length >= last.found;
       } catch (error) {
         range.textContent = error.message;
+        ui.error?.(error);
       }
     }
     previous.onclick = () => read(Math.max(0, offset - 50));
@@ -424,12 +472,7 @@ export function mountImports(ui) {
     if (pending?.kind === 'add') {
       panel.append(el('p', {}, 'YouTube Music did not confirm the last batch. Check only ' + pending.title +
         ' to see which songs arrived. Nothing will be sent again until you resume.'),
-        row(button('Check this playlist', async () => {
-          await ui.refreshPlaylist(pending.id);
-          const next = await ui.db('imports.resolve', {job, token: pending.token});
-          ui.report(format(next.added - last.added) + ' of the ' + pending.ids.length +
-            ' songs in the last batch were found. ' + format(next.remaining) + ' songs remain.');
-        }, 'primary')));
+        row(button('Check this playlist', () => checkSavedAdditions(ui, last, pending), 'primary')));
     } else if (pending?.kind === 'create') {
       panel.append(el('p', {}, 'YouTube Music may already have created ' + pending.title +
         '. Look in your library. If the playlist exists, paste its URL below.'),

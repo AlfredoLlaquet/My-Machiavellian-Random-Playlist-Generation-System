@@ -80,6 +80,18 @@ console.log((check ? "Verified " : "Built ") + tools.length + " installers in " 
 // so materialize them even when checking a fresh checkout against the archive.
 await buildCores();
 
+// Only exact, fixed error messages from our own source can appear in reports.
+// Never copy a site's message, a template containing a name or an arbitrary exception.
+const allowed = new Set();
+for (const name of ['app','connection','music','collection','imports','actions','cores']) {
+  const source = await readFile(new URL('extension/' + name + '.js', root), 'utf8');
+  const messages = /\b(?:Error|fail|problem|blocked)\(\s*(?:'([^'\\\r\n]+)'|"([^"\\\r\n]+)")\s*\)/gu;
+  for (const match of source.matchAll(messages)) allowed.add(match[1] || match[2]);
+}
+await writeFile(new URL('extension/report-messages.js', root),
+  '// Generated from fixed error messages by scripts/build.mjs.\nexport const messages = new Set(' +
+  JSON.stringify([...allowed].sort(), null, 2) + ');\n');
+
 const icons = new URL("extension/icons/", root);
 const packageFolder = new URL("node_modules/lucide-static/", root);
 await mkdir(icons, {recursive:true});

@@ -18,7 +18,7 @@ import unittest
 NATIVE = Path(__file__).resolve().parents[1] / "native"
 sys.path.insert(0, str(NATIVE))
 from database import Database, roman
-from host import encode, serve
+from host import encode, failure, serve
 
 
 def playlist(number):
@@ -99,6 +99,21 @@ class SavedCollection(unittest.TestCase):
 
     def begin(self, *numbers, mode="all"):
         return self.call("refresh.begin", {"playlists": [playlist(i) for i in numbers], "mode": mode})
+
+    def test_only_the_last_report_survives_per_account(self):
+        prefix = "MMRPGS diagnostic report\n"
+        self.assertIsNone(self.call("diagnostics.load"))
+        self.call("diagnostics.save", {"text": prefix + "First warning"})
+        self.call("diagnostics.save", {"text": prefix + "Latest report"})
+        for invalid in ("", "raw message", None, prefix + "é" * 50_000):
+            with self.assertRaises(ValueError):
+                self.call("diagnostics.save", {"text": invalid})
+        self.db.close()
+        self.open()
+        self.assertEqual(self.call("diagnostics.load"), prefix + "Latest report")
+        other = Database(self.directory, "account B")
+        self.addCleanup(other.close)
+        self.assertIsNone(other.call("diagnostics.load"))
 
     def save(self, number, *rows, owned=True):
         return self.call("refresh.playlist", {**playlist(number), "owned": owned, "rows": list(rows)})
@@ -209,6 +224,57 @@ class SavedCollection(unittest.TestCase):
         self.save(2, track(3))
         self.call("refresh.finish")
         self.assertFalse(self.db.contains(track(2)["id"]))
+
+    def test_incomplete_discovery_can_initialize_without_claiming_a_full_read(self):
+        for mode in ("partial", "partial-list"):
+            with self.assertRaises(ValueError):
+                self.begin(mode=mode)
+        self.assertIsNone(self.db.status()["incompleteList"])
+        self.begin(1, 2, mode="partial")
+        self.save(1, track(1))
+        self.assertFalse(self.call("refresh.cancel")["initialized"])
+        self.begin(2, mode="partial")
+        self.save(2, track(12))
+        self.db.close()
+        self.open()
+        status = self.call("refresh.finish")
+        self.assertTrue(status["ready"])
+        self.assertIsNone(status["lastRefresh"])
+        self.assertEqual(status["incompleteList"], {"scanned": 1, "matched": 1, "retained": 1})
+        self.assertEqual(status["songs"], 2)
+
+    def test_partial_refresh_preserves_other_playlists_and_credits_through_cancel_and_restart(self):
+        self.begin(1, 2)
+        self.save(1, track(1))
+        self.save(2, track(12))
+        self.call("refresh.finish")
+        self.call("albums.save", {"albums": [{"id": "MPRE0", "artist": {"name": "First artist"}}]})
+        previous = self.db.status()
+        self.begin(2, 3, mode="partial")
+        self.save(2, track(13))
+        self.call("refresh.cancel")
+        self.assertTrue(self.db.contains(track(1)["id"]))
+        self.assertTrue(self.db.contains(track(13)["id"]))
+        self.begin(3, mode="partial-list")
+        self.db.close()
+        self.open()
+        self.assertEqual(self.db.status()["incompleteList"]["retained"], 2)
+        self.assertFalse(self.db.ready)
+        self.begin(3, mode="partial")
+        self.save(3, track(14))
+        status = self.call("refresh.finish")
+        self.assertTrue(status["ready"])
+        self.assertEqual(status["lastRefresh"], previous["lastRefresh"])
+        self.assertEqual(status["playlists"][0], previous["playlists"][0])
+        self.assertEqual(status["unresolved"], previous["unresolved"])
+        self.assertEqual(status["songs"], 3)
+        self.begin(2, 3)
+        self.save(2, track(13))
+        self.save(3, track(14))
+        status = self.call("refresh.finish")
+        self.assertIsNone(status["incompleteList"])
+        self.assertFalse(self.db.contains(track(1)["id"]))
+        self.assertEqual(status["songs"], 2)
 
     def test_duplicate_credits_distinct_copies_and_dense_draw_pool(self):
         self.begin(2, 1)
@@ -347,6 +413,21 @@ def decoded(buffer):
 
 
 class FirefoxConnection(unittest.TestCase):
+    def test_reports_use_literal_explanations_and_omit_private_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = io.BytesIO()
+            serve(directory, io.BytesIO(request("unknown.operation")), output)
+            reply = decoded(output.getvalue())[0]
+            self.assertEqual(reply["error"], reply["diagnostic"]["explanation"])
+            self.assertRegex(reply["diagnostic"]["source"], r"^database\.py:\d+$")
+        path = "/home/private-account/collection"
+        for error in (OSError(13, "Permission denied", path), ValueError(path)):
+            detail = decoded(failure(1, str(error), error))[0]["diagnostic"]
+            self.assertNotIn(path, str(detail))
+            self.assertNotIn("explanation", detail)
+            if isinstance(error, OSError):
+                self.assertEqual(detail["system"], 13)
+
     def test_malformed_requests_do_not_reassign_account(self):
         with tempfile.TemporaryDirectory() as directory:
             output = io.BytesIO()

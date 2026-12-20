@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { nativeFixture } from './native-fixture.mjs';
+import { createReport } from '../extension/diagnostics.js';
 import {
   createListeningPlaylist, drawSongs, finishListeningPlaylist, listArtists,
-  subscribeArtists, removeDuplicates, likeSongs
+  subscribeArtists, removeDuplicates, checkSavedRemovals, likeSongs
 } from '../extension/actions.js';
 
 const artist = { id: 'UC' + 'a'.repeat(22), name: 'Snow, "Rain" and Friends' };
@@ -26,6 +27,10 @@ async function setup(t, songs, extras = []) {
   await ui.db('refresh.playlist', { id: second.id, rows: extras, owned: true });
   await ui.db('refresh.finish');
   ui.delay = () => {};
+  ui.counts = {};
+  ui.warnings = [];
+  ui.progress = counts => Object.assign(ui.counts, counts);
+  ui.warn = (message, counts, error) => ui.warnings.push({ message, counts, status: error?.httpStatus });
   return ui;
 }
 
@@ -69,6 +74,7 @@ test('random draws survive a lost response and only read the newly created playl
   const job = await ui.db('actions.sample');
   assert.equal(destination.length, 53);
   assert.equal(job.confirmed, 50);
+  assert.equal(ui.counts['Songs confirmed'], 50);
   await ui.restart();
   destination.unshift(vid(10000));
   await assert.rejects(finishListeningPlaylist(ui), /differs/);
@@ -80,6 +86,8 @@ test('random draws survive a lost response and only read the newly created playl
   assert.equal(new Set(destination).size, options.count);
   assert.equal(await ui.db('actions.sample'), null);
   assert.equal((await ui.db('collection.status')).songs, 130);
+  assert.equal(ui.counts['Songs confirmed'], options.count);
+  assert.deepEqual(ui.warnings, []);
 });
 
 test('a collection playlist ID returned during creation can never receive a sampled song', async t => {
@@ -113,6 +121,12 @@ test('optional playback checks replace a rejected track while preserving artists
   assert.equal(checks.length, 3);
   assert.equal(new Set(checks).size, 3);
   assert.equal((await ui.db('collection.status')).eligible, 3);
+  assert.equal(ui.counts['Unavailable songs found during playback checks'], 1);
+  assert.deepEqual(ui.warnings, [{
+    message: 'Random Songs raised the limit per artist to fill the playlist.',
+    counts: { 'Requested limit per artist': 1, 'Most songs by one artist': 2 },
+    status: undefined
+  }]);
 });
 
 test('listing is local, failed subscriptions resume without requesting confirmed artist pages', async t => {
@@ -138,11 +152,40 @@ test('listing is local, failed subscriptions resume without requesting confirmed
   let subscriptions = await subscribeArtists(ui, result.artists);
   assert.equal(subscriptions.subscribed, 1);
   assert.equal(subscriptions.errors.length, 1);
+  assert.equal(ui.counts['New subscriptions'], 1);
+  assert.equal(ui.counts['Failed subscription checks or requests'], 1);
+  assert.deepEqual(ui.warnings.map(issue => issue.message), [
+    'List Artists could not check a subscription on the artist’s page.'
+  ]);
   await ui.restart();
   subscriptions = await subscribeArtists(ui, (await listArtists(ui, 1)).artists);
   assert.equal(subscriptions.already, 2);
   assert.deepEqual(pages, [artist.id, other.id, other.id]);
   assert.equal(writes, 1);
+});
+
+test('artist reports distinguish missing credits, missing links and unconfirmed subscriptions', async t => {
+  const ui = await setup(t, [song(1, { owner: null }), song(2, { owner: { name: 'Private name' } }), song(3)]);
+  const report = createReport('List Artists', 'List artists', {});
+  ui.warn = report.warn;
+  ui.progress = report.progress;
+  const result = await listArtists(ui, 1);
+  ui.post = endpoint => {
+    if (endpoint === 'browse') return { header: { subscribeButtonRenderer: { channelId: channel, subscribed: false } } };
+    assert.equal(endpoint, 'subscription/subscribe');
+    return { status: 'STATUS_FAILED' };
+  };
+  const subscriptions = await subscribeArtists(ui, result.artists);
+  assert.equal(subscriptions.errors.length, 1);
+  assert.equal(subscriptions.unlinked, 1);
+  const text = report.render('Finished with warnings');
+  assert.equal(report.warnings, 3);
+  assert.match(text, /Songs without an assigned artist: 1/);
+  assert.match(text, /Artists without links: 1/);
+  assert.match(text, /could not assign some songs to an artist/);
+  assert.match(text, /no usable profile link/);
+  assert.match(text, /did not confirm a subscription/);
+  assert.doesNotMatch(text, /Private name|Snow|UC[a-c]+/);
 });
 
 test('manual duplicate choice protects the selected occurrence even within one playlist', async t => {
@@ -169,6 +212,20 @@ test('manual duplicate choice protects the selected occurrence even within one p
   assert.equal((await ui.db('collection.status')).entries, 2);
 });
 
+test('duplicate reports distinguish a deliberate skip from an extra entry that cannot be removed', async t => {
+  const ui = await setup(t, [song(1), song(2)], [song(1), song(2, { setVideoId: null })]);
+  await ui.db('actions.duplicatesStart');
+  const status = await removeDuplicates(ui, { video: vid(1), skip: true });
+  assert.equal(status.skipped, 1);
+  assert.deepEqual(ui.warnings, []);
+  const final = await removeDuplicates(ui);
+  assert.equal(final.skipped, 2);
+  assert.equal(ui.counts['Repeated songs reviewed'], 2);
+  assert.deepEqual(ui.warnings.map(issue => issue.message), [
+    'Delete Duplicates could not identify or remove every extra copy of a song.'
+  ]);
+});
+
 test('unconfirmed removals cannot trigger implicit reads or blind retries', async t => {
   const ui = await setup(t, [song(1)], [song(1)]);
   const calls = [];
@@ -178,9 +235,21 @@ test('unconfirmed removals cannot trigger implicit reads or blind retries', asyn
   await ui.restart();
   await assert.rejects(removeDuplicates(ui), /manual check/);
   assert.deepEqual(calls, ['browse/edit_playlist']);
-  const pending = (await ui.db('actions.duplicates')).pending;
-  assert.equal(pending.playlist, second.id);
+  const status = await ui.db('actions.duplicates');
+  assert.equal(status.pending.playlist, second.id);
   assert.equal((await ui.db('collection.status')).entries, 2);
+  ui.refreshPlaylist = async id => {
+    assert.equal(id, second.id);
+    await ui.db('refresh.begin', { mode: 'selected', playlists: [second] });
+    await ui.db('refresh.playlist', { id, owned: true, rows: [song(1)] });
+    await ui.db('refresh.finish');
+  };
+  await checkSavedRemovals(ui, status);
+  assert.deepEqual(calls, ['browse/edit_playlist']);
+  assert.equal(ui.counts['Extra entries removed'], 0);
+  assert.deepEqual(ui.warnings.map(issue => issue.message), [
+    'Delete Duplicates could not confirm every removal after checking the playlist.'
+  ]);
 });
 
 test('a successful Like updates every copy, while a failed dispatch remains resumable', async t => {
@@ -198,6 +267,20 @@ test('a successful Like updates every copy, while a failed dispatch remains resu
   assert.deepEqual(sent, [vid(1), vid(3)]);
   assert.deepEqual((await ui.db('collection.search')).rows.map(row => row.rating),
     ['like', 'dislike', 'like', 'unknown', 'like']);
+  assert.deepEqual(ui.warnings, []);
+});
+
+test('a rejected Like remains in the report after a later song succeeds', async t => {
+  const ui = await setup(t, [song(1), song(2)]);
+  ui.like = id => {
+    if (id === vid(1)) throw Object.assign(Error('Private Music response'), { httpStatus: 404 });
+  };
+  assert.deepEqual(await likeSongs(ui, true), { done: true, liked: 1, skipped: 1 });
+  assert.equal(ui.counts['Songs liked'], 1);
+  assert.equal(ui.counts['Like requests skipped'], 1);
+  assert.deepEqual(ui.warnings, [{
+    message: 'YouTube Music rejected a Like request. Like Songs skipped that song.', counts: {}, status: 404
+  }]);
 });
 
 

@@ -28,6 +28,18 @@ export async function buildCores() {
         '    resolveChannelId, indexArtistProfiles, ambiguousCreditNames, artistPages, ownerFor, primary, find,',
         '    albumCards, nextPage, continuationScope, textOf, playlistReadState, parseInputs,'
       ].join('\n'));
+      // The extension can use a page of identified playlists even if the
+      // instructions for loading the next page are unreadable. A conflicting
+      // title for one ID makes the set of numbered playlists unreliable.
+      code = once(code, '      const next = nextPage(scope, items);', [
+        '      let next;',
+        '      try { next = nextPage(scope, items); } catch (error) {',
+        '        deps.onCatalog?.(snapshot(false));',
+        '        throw error;',
+        '      }'
+      ].join('\n'));
+      const conflict = "'A playlist title changed during discovery. Run the tool again.'";
+      code = once(code, 'fail(' + conflict + ');', 'throw Object.assign(new Error(' + conflict + '), {fatal:true});');
       // Attach the rating, duration and exact playlist entry ID at the point where
       // the original renderer is available. Keep the bookmarklet's pagination rules.
       code = once(code, 'rows.push(musicRow(item.musicResponsiveListItemRenderer));',

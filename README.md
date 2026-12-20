@@ -4,7 +4,7 @@ Created and directed by **Alfredo Llaquet-Alsina**. Implemented by **ChatGPT**.
 
 MMRPGS brings **Add Songs**, **Random Songs**, **List Artists**, **Delete Duplicates** and **Like Songs** together in one Firefox extension. Read your numbered YouTube Music playlists once. From then on, the five tools share a collection saved on your computer. You decide when to read any of those playlists again.
 
-[Download MMRPGS 3.0.0 for Firefox](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v3.0.0/MMRPGS-3.0.0.zip) · [SHA-256 checksum](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v3.0.0/MMRPGS-3.0.0.zip.sha256)
+[Download MMRPGS 3.0.1 for Firefox](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v3.0.1/MMRPGS-3.0.1.zip) · [SHA-256 checksum](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v3.0.1/MMRPGS-3.0.1.zip.sha256)
 
 ## Contents
 
@@ -40,16 +40,18 @@ MMRPGS brings **Add Songs**, **Random Songs**, **List Artists**, **Delete Duplic
 
 The download includes the extension and a small Python program that manages your collection. Firefox starts the program when you open MMRPGS. You can close the terminal after installation.
 
+**Updating from 3.0.0 on FreeBSD.** Close the MMRPGS dashboard. Extract the new download into its own folder and run `python3.11 native/install.py` there once, under your usual desktop login. The installer remembers your collection folder and keeps your database. Restart Firefox and [load the new extension](#open-mmrpgs-each-time-you-start-firefox). If your first refresh stopped while finding playlists, choose **Refresh entire collection** again. If you see **Resume refresh**, choose that instead.
+
 ### Set up the helper once
 
-1. Download [MMRPGS-3.0.0.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v3.0.0/MMRPGS-3.0.0.zip) and extract the whole archive. Keep the extracted `MMRPGS-3.0.0` folder somewhere convenient. Firefox will use that folder every time you load the extension.
+1. Download [MMRPGS-3.0.1.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v3.0.1/MMRPGS-3.0.1.zip) and extract the whole archive. Keep the extracted `MMRPGS-3.0.1` folder somewhere convenient. Firefox will use that folder every time you load the extension.
 2. On FreeBSD 15.1 you need Firefox and Python with SQLite support. If those packages are missing, run the following command as root in a terminal.
 
    ```sh
    pkg install firefox python311 py311-sqlite3
    ```
 
-3. As the person who runs Firefox, open a terminal in the extracted `MMRPGS-3.0.0` folder. You should see `START-HERE.txt` and the folders `extension` and `native`. Run the following command **without root privileges**.
+3. As the person who runs Firefox, open a terminal in the extracted `MMRPGS-3.0.1` folder. You should see `START-HERE.txt` and the folders `extension` and `native`. Run the following command **without root privileges**.
 
    ```sh
    python3.11 native/install.py
@@ -76,9 +78,11 @@ Firefox removes temporary extensions on exit. Your collection and unfinished wor
 
 A collection consists of the numbered playlists in your Music library. The recorded information includes songs, playlists, individual entries, artists, albums, ratings and availability. Audio files stay on YouTube Music. The extension keeps each account’s collection separate.
 
-The five Music tools recognize playlists visible in your selected account's Music library with names such as `Alfredo's__I__`, `Alfredo's __II__`, and `_ Alfredo's __III__`. The name can begin with spaces or underscores. Use a straight apostrophe in `Alfredo's`, optional spaces after it, and an uppercase Roman numeral between two pairs of underscores. The final two underscores end the name. The tools use the numeral wherever playlist order matters.
+The five Music tools recognize playlists visible in your selected account's Music library with names such as `Alfredo's__I__`, `Alfredo's __II__`, and `_ Alfredo's __III__`. The name can begin with spaces or underscores. Use a straight apostrophe in `Alfredo's`, optional spaces after it, and an uppercase Roman numeral between two pairs of underscores. The final two underscores end the name. The tools use the numeral wherever playlist order matters. Playlists with the same name count separately when YouTube Music gives them different IDs.
 
 In **Collection**, click **Refresh entire collection**. Each completed playlist is saved immediately. **Pause** stops after the current requests finish. **Resume** continues the work. **Cancel** or closing Firefox leaves the saved progress in place. Choose **Resume refresh** to finish any outstanding playlists. **End refresh** discards the outstanding instructions and keeps the playlists already saved.
+
+**If you see a warning about the next page of your library**, let the refresh continue. MMRPGS reads the numbered playlists it found and keeps the others already saved on your computer. You can use the collection as soon as the refresh finishes. To check for more playlists later, choose **Refresh playlist list only**. Then choose **Read all unread playlists** to read any new ones.
 
 For a new collection, confirm that finding no numbered playlists is what you expected. Then use **Add Songs**. The first playlist will be `Alfredo's __I__`.
 
@@ -99,7 +103,7 @@ A refresh replaces the saved entries for a playlist only after the whole playlis
 
 ### Back up and restore your collection
 
-In **Collection**, find **Database and backups**. The dashboard shows the exact database path. Choose **Back up now** to save a dated copy in the account’s `backups` folder. The copy includes artist choices and unfinished operations. For protection against disk failure, copy a completed backup to a separate disk.
+In **Collection**, find **Database and backups**. The dashboard shows the exact database path. Backups are optional. Choose **Back up now** to save a dated copy in the account’s `backups` folder. The copy includes artist choices and unfinished operations. For protection against disk failure, copy a completed backup to a separate disk.
 
 **Restore backup** replaces the local collection and pending work with the selected copy. MMRPGS saves the current database first. Restoring a backup leaves YouTube Music unchanged. Before resuming an old job, refresh any playlists that changed since the backup so that you do not repeat an edit.
 
@@ -157,11 +161,17 @@ Choose **Start liking songs**. The tool visits saved playlists in random order a
 
 ## Troubleshooting and updates
 
+Warnings appear below the progress message while MMRPGS works. When an operation ends with a warning or error, the dashboard offers **View report**, **Copy diagnostic report** and **Save diagnostic report as a text file**. You can paste the report into a conversation or attach the downloaded text file. MMRPGS never sends the report for you.
+
+**Latest diagnostic report** in the sidebar opens the last report for the current Music account, even after you restart Firefox. Successful runs leave that report in place. If the helper cannot save a report, copy or download it before closing the dashboard.
+
+The report includes program versions, the operation, progress counts, warnings, error details and a short summary of recent replies. For example, the report shows whether YouTube Music returned an empty list of playlists or left the list out of the reply. It leaves out names, account and song IDs, local paths, cookies, authentication headers and the full replies from YouTube Music.
+
 - **Firefox cannot reach the helper.** Close other MMRPGS tabs for the same account. Check that you ran the installer under the same desktop login that runs Firefox. Run the installer again from the extracted folder and choose **Reconnect**.
 - **The Music tab closed, reloaded or switched accounts.** Close the dashboard and reopen it from the correct, signed-in Music tab. Choose the recovery control in the affected tool.
-- **A library or playlist read failed.** Restarting Firefox is safe. Load the extension again and resume the operation. If the library page itself failed before the playlist names were saved, repeat the requested discovery. A failed discovery leaves the previous collection intact.
+- **A refresh stopped.** Reopen MMRPGS and choose **Resume refresh** to read the outstanding playlists. If MMRPGS stopped before it could save a list, repeat the original refresh. You can still copy the diagnostic report without running the refresh again.
 - **The collection appears empty.** Verify the Music account and the folder printed by the installer before refreshing. Choosing a different folder changes where the helper looks. It does not move your data.
-- **Updating.** Back up the collection and close the dashboard. Extract the new version into its own folder, run its installer and load its manifest. The installer remembers your collection folder when you omit `--directory`.
+- **Updating.** Close the dashboard. Extract the new version into its own folder, run its installer and load its manifest. The installer remembers your collection folder when you omit `--directory`.
 - **Removing the helper.** Close the dashboard. In the extracted folder, run `python3.11 native/install.py --uninstall`. The collection and backups stay on disk.
 
 ## The story behind MMRPGS
@@ -231,7 +241,7 @@ To update a tool, finish or pause its current work, close its panel, and replace
 
 ### Use the numbered music collection
 
-The five Music tools recognize playlists visible in your selected account's Music library with names such as `Alfredo's__I__`, `Alfredo's __II__`, and `_ Alfredo's __III__`. The name can begin with spaces or underscores. Use a straight apostrophe in `Alfredo's`, optional spaces after it, and an uppercase Roman numeral between two pairs of underscores. The final two underscores end the name. The tools use the numeral wherever playlist order matters.
+The five Music tools recognize playlists visible in your selected account's Music library with names such as `Alfredo's__I__`, `Alfredo's __II__`, and `_ Alfredo's __III__`. The name can begin with spaces or underscores. Use a straight apostrophe in `Alfredo's`, optional spaces after it, and an uppercase Roman numeral between two pairs of underscores. The final two underscores end the name. The tools use the numeral wherever playlist order matters. Playlists with the same name count separately when YouTube Music gives them different IDs.
 
 Any account can use this naming convention. For a new collection, start with **Add Songs**. When it has tracks to add and finds no matching playlist, it creates the private playlist `Alfredo's __I__` for you.
 
@@ -285,7 +295,7 @@ Alfredo Llaquet-Alsina is a BSD enthusiast and a writer. His literary work is fr
 
 A temporary extension can disappear when Firefox exits. Keeping the collection outside Firefox makes that harmless. SQLite stores ordinary local files and lets the helper update a few dozen entries or find a song by ID without parsing a million-line text file. MMRPGS stores metadata only. The database is unencrypted, so treat it and its backups as private.
 
-[The toolbar button](extension/background.js) opens a dashboard tied to the selected Music tab. [The Music connection](extension/music.js) uses the signed-in page’s request format and checks the account before and after each request. Cookies and authentication headers stay in the tab. The extension requests access to YouTube Music, permission to copy artist lists and permission to communicate with a local program. It uses YouTube Music’s own website interfaces, which can change independently of MMRPGS.
+[The toolbar button](extension/background.js) opens a dashboard tied to the selected Music tab. [The Music connection](extension/music.js) uses the signed-in page’s request format and checks the account before and after each request. Cookies and authentication headers stay in the tab. Firefox gives MMRPGS access to YouTube Music, lets it copy artist lists and diagnostic reports to the clipboard, and lets it communicate with the local helper. It uses YouTube Music’s own website interfaces, which can change independently of MMRPGS.
 
 Firefox launches [the helper](native/host.py) through Native Messaging, a private connection that exchanges length-prefixed JSON messages over standard input and output. The installed helper listens on no network port. Firefox closes the connection when the dashboard closes. The [installer](native/install.py) writes the following files under your home directory.
 
@@ -315,7 +325,7 @@ npm run check
 "$PYTHON" tests/firefox_smoke.py
 ```
 
-`npm run check` verifies all seven HTML installers, generates the extension’s local parsers and icons, runs the JavaScript and Python tests, compares each archived file with its source and checks the SHA-256 digest. The Firefox test requires the `firefox` program on your command search path. To choose another executable, set `FIREFOX` to its full path. The test uses an isolated home directory, two temporary Firefox profiles and a simulated Music website on the local computer.
+`npm run check` verifies all seven HTML installers, generates the extension’s local parsers, list of safe error messages and icons, runs the JavaScript and Python tests, compares each archived file with its source and checks the SHA-256 digest. The Firefox test requires the `firefox` program on your command search path. To choose another executable, set `FIREFOX` to its full path. The test uses an isolated home directory, two temporary Firefox profiles and a simulated Music website on the local computer.
 
 [The build script](scripts/build.mjs) uses [the catalog](tools.json), [the seven bookmarklet sources](src/) and [the shared template](scripts/installer.html). [The extension build](scripts/cores.mjs) extracts the Music parsers from those same sources and adds stricter checks for unfinished artist catalogs. [The packager](scripts/package.py) includes the generated modules, Lucide icons and their license, helper, instructions and project license. The program itself is dedicated to the public domain under the [Unlicense](LICENSE).
 
@@ -323,9 +333,15 @@ To prepare a new version, change the version in [the manifest](extension/manifes
 
 ### What the tests covered
 
-For 3.0.0, the FreeBSD 15.1 test desktop ran all 69 JavaScript tests on both Node.js 20.20.2 and 24.24.0, plus 27 standard Python tests using Python 3.11. The [Firefox test](tests/firefox_smoke.py) exercised the extracted package in Firefox 162.0.2. The test substitutes a local website and automates the clicks in a temporary copy. It makes the website reject the first addition to a newly created playlist, closes Firefox, opens a fresh profile, resumes the addition, lists artists, checks for duplicates, likes a track and draws a listening playlist. The recorded requests show no second read of the collection or artist. The tests did not use a live YouTube Music account.
+MMRPGS 3.0.1 passed all 85 JavaScript tests on both Node.js 20.20.2 and 24.24.0 on the FreeBSD 15.1 test desktop. Python 3.11.18 passed the 31 standard Python tests. The desktop also verified the seven HTML installers, all 32 files in the ZIP and its checksum.
 
-A separate [scale test](tests/test_database.py) on Linux stored 1,534,500 synthetic songs in 341 playlists and resolved 153,450 album credits. That database occupied 817,364,992 bytes. After reopening it, two local selections of 2,000 songs with a 0.20% artist limit took 0.123 and 0.031 seconds in one run. Those figures exclude Firefox, network requests and playlist creation. Your data and hardware will affect the results. To repeat that test, allow several gigabytes of free disk space in the checkout and run the following command.
+In an upgrade test on Linux, the 3.0.0 installer put the database in a custom folder. The 3.0.1 installer reused the folder without prompting. The 75 saved songs, the completed artist scan and an unfinished two-song addition all survived. Saving a diagnostic report preserved the pending edit. Confirming the simulated addition brought the total to 77 songs.
+
+The [collection tests](tests/extension.test.mjs) simulate a library with 424 distinct playlist IDs followed by an unreadable page. MMRPGS reads all 322 numbered playlists, including two with the same name. Another test page adds a 425th ID. The playlist count never determines when discovery stops. The tests also check that previously saved playlists survive a partial refresh, cancellation and restart.
+
+The [Firefox test](tests/firefox_smoke.py) passed with the extracted ZIP on FreeBSD 15.1 in Firefox 162.0.2 and on Linux in Firefox 153.5.1 ESR. The test runs a temporary copy of the extension against a simulated Music website. It checks the warning, preview and text passed to the clipboard and download controls. The website then refuses an addition to a new playlist. After Firefox restarts, the test opens the saved report, resumes the addition and runs the other four tools. The recorded requests show no second read of the collection or artist. A separate Linux check let Firefox save the actual text file, then compared every byte with the preview. These tests use no live YouTube Music account.
+
+A separate [scale test](tests/test_database.py) of 3.0.1 on Linux stored 1,534,500 synthetic songs in 341 playlists and resolved 153,450 album credits. That database occupied 817,364,992 bytes. After reopening it, two local selections of 2,000 songs with a 0.20% artist limit took 0.571 and 0.382 seconds in one run. Those figures exclude Firefox, network requests and playlist creation. Your data and hardware will affect the results. To repeat that test, allow several gigabytes of free disk space in the checkout and run the following command.
 
 ```sh
 MMRPGS_SCALE_TEST=1 python3.11 -m unittest discover -s tests -p test_database.py
