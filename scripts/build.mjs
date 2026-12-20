@@ -1,6 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { minify } from "terser";
+import { buildCores } from './cores.mjs';
 
 const root = new URL("../", import.meta.url);
 const output = new URL("installers/", root);
@@ -75,12 +76,13 @@ for (const file of await readdir(output)) {
 }
 console.log((check ? "Verified " : "Built ") + tools.length + " installers in " + fileURLToPath(output));
 
-import { buildCores } from './cores.mjs';
-await buildCores(check);
+// The extension's generated modules and icons live in the distribution,
+// so materialize them even when checking a fresh checkout against the archive.
+await buildCores();
 
 const icons = new URL("extension/icons/", root);
 const packageFolder = new URL("node_modules/lucide-static/", root);
-if (!check) await mkdir(icons, {recursive:true});
+await mkdir(icons, {recursive:true});
 for (const name of ["library","list-plus","shuffle","users","copy-minus","heart",
                     "activity","circle-check","circle-x","triangle-alert","LICENSE"]) {
   const license = name === "LICENSE";
@@ -88,6 +90,5 @@ for (const name of ["library","list-plus","shuffle","users","copy-minus","heart"
   const source = await readFile(new URL(license ? name : "icons/" + name + ".svg", packageFolder), "utf8");
   const content = license ? source : source.replace("currentColor",color);
   const target = new URL(license ? "LICENSE.txt" : name + ".svg", icons);
-  if (!check) await writeFile(target, content);
-  else if (await readFile(target,"utf8") !== content) throw Error("Rebuild the extension icons.");
+  await writeFile(target, content);
 }

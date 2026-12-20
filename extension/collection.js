@@ -205,6 +205,12 @@ export function mountCollection(ui) {
     else content.replaceChildren(note('No matching entries in the saved collection.'));
   }
   async function read(mode) {
+    if (mode === 'all' && status.initialized && !await ui.confirm(
+      'Read every numbered playlist from YouTube Music again? This may take hours. ' +
+      'For a smaller change, you can refresh selected playlists instead.')) {
+      ui.report('Your saved collection is unchanged.');
+      return;
+    }
     const credits = includeAlbums.checked;
     const full = await refreshCollection(ui, mode,[...selections]);
     selections.clear();
@@ -291,6 +297,7 @@ export function mountCollection(ui) {
       ' Read album credits after a full refresh. This can take hours. You can finish later.'));
     if (!plan && status.unresolved) operations.append(row(button('Read missing album credits',()=>resolveAlbums(ui)),
       note(format(status.unresolved) + ' albums left for List Artists.')));
+    for (const id of selections) if (!names.has(id)) selections.delete(id);
     saved.hidden = !status.initialized || !!plan;
     if (!saved.hidden) showPlaylists();
     showBackups();

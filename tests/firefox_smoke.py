@@ -1,0 +1,294 @@
+"""Exercise Firefox, the dashboard and the installed helper on an isolated local test site."""
+
+import base64
+import http.server
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ORIGIN = "https://music.youtube.com"
+TITLE = "Alfredo's __I__"
+VIDEO = "v1234567890"
+ADDED = "v1234567891"
+ARTIST = "UC" + "A" * 22
+
+
+def track(video, name):
+    credit = {"text": "Test artist", "navigationEndpoint": {"browseEndpoint": {"browseId": ARTIST}}}
+    entry = {"playlistItemData": {"videoId": video, "playlistSetVideoId": "entry-" + video},
+             "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {
+                 "text": {"runs": [value]}}} for value in ({"text": name}, credit)]}
+    if video == ADDED:
+        entry["menu"] = {"menuRenderer": {"topLevelButtons": [{"likeButtonRenderer": {
+            "likeStatus": "INDIFFERENT", "target": {"videoId": ADDED}}}]}}
+    return {"musicResponsiveListItemRenderer": entry}
+
+
+class Music(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, data, kind):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.send(b"""<!doctype html><title>Test Music</title>
+        <script>
+        document.cookie = 'SAPISID=fixture';
+        window.ytcfg = {get: key => ({
+          LOGGED_IN:true, DATASYNC_ID:'isolated-test', SESSION_INDEX:0,
+          INNERTUBE_CONTEXT:{client:{clientName:'WEB_REMIX',clientVersion:'1'}}
+        })[key]};
+        </script>""", "text/html")
+
+    def do_POST(self):
+        if self.path == "/result":
+            self.server.result = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            self.send(b"done", "text/plain")
+            return
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert body["context"]["client"]["clientName"] == "WEB_REMIX"
+        assert self.headers["Authorization"].startswith("SAPISIDHASH ")
+        assert "SAPISID=fixture" in self.headers["Cookie"]
+        endpoint = self.path.split("?")[0].removeprefix("/youtubei/v1/")
+        request = body.get("browseId", endpoint)
+        self.server.calls.append(request)
+        print("Music request", request, flush=True)
+        if request == "FEmusic_liked_playlists":
+            data = {"contents": {"gridRenderer": {"items": [{"gridPlaylistRenderer": {
+                "title": {"simpleText": TITLE}, "playlistId": "PLsource"}}]}}}
+        elif request in ("VLPLsource", "VLPLdraw"):
+            identifier = request[2:]
+            videos = self.server.draw if identifier == "PLdraw" else [VIDEO]
+            data = {"contents": {"musicPlaylistShelfRenderer": {
+                    "playlistId": identifier, "contents": [track(v, "Test song") for v in videos]}}}
+        elif request == ARTIST:
+            data = {"header": {"musicImmersiveHeaderRenderer": {
+                "title": {"simpleText": "Test artist"},
+                "subscriptionButton": {"subscribeButtonRenderer": {"channelId": ARTIST}}}},
+                "contents": {"musicCarouselShelfRenderer": {
+                    "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"simpleText": "Albums"}}},
+                    "contents": [{"musicTwoRowItemRenderer": {"title": {"simpleText": "Release"},
+                        "navigationEndpoint": {"browseEndpoint": {"browseId": "MPRE_one"}}}}]}}}
+        elif request == "MPRE_one":
+            data = {"header": {"musicResponsiveHeaderRenderer": {"title": {"simpleText": "Release"},
+                "straplineTextOne": {"runs": [{"text": "Test artist",
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": ARTIST}}}]}}},
+                "contents": {"musicShelfRenderer": {"contents": [track(ADDED, "New song")]}}}
+        elif endpoint == "playlist/create" and "videoIds" not in body:
+            assert body["privacyStatus"] == "PRIVATE" and body["title"] == "Alfredo's __II__"
+            data = {"playlistId": "PLnew"}
+        elif endpoint == "browse/edit_playlist":
+            assert body["playlistId"] == "PLnew"
+            assert body["actions"] == [{"action": "ACTION_ADD_VIDEO", "addedVideoId": ADDED}]
+            if self.server.calls.count(endpoint) == 1:
+                self.send_error(403)
+                return
+            data = {"status": "STATUS_SUCCEEDED", "playlistEditResults": [{
+                "playlistEditVideoAddedResultData": {"videoId": ADDED, "setVideoId": "new-entry"}}]}
+        elif endpoint == "like/like":
+            assert body["target"]["videoId"] == ADDED
+            data = {"status": "STATUS_SUCCEEDED"}
+        elif endpoint == "playlist/create":
+            assert body["privacyStatus"] == "PRIVATE" and sorted(body["videoIds"]) == [VIDEO, ADDED]
+            self.server.draw = body["videoIds"]
+            data = {"playlistId": "PLdraw"}
+        else:
+            raise AssertionError(request)
+        self.send(json.dumps(data).encode(), "application/json")
+
+
+def wait_for(check, seconds=100):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.25)
+    raise TimeoutError("Firefox did not reach the expected state.")
+
+
+class Driver:
+    """The subset of Firefox's Marionette protocol used by this test."""
+
+    def __init__(self, process, port):
+        def connect():
+            if process.poll() is not None:
+                raise RuntimeError("Firefox exited before startup.")
+            try:
+                return socket.create_connection(("127.0.0.1", port), timeout=120)
+            except ConnectionRefusedError:
+                return None
+
+        self.socket = wait_for(connect, 180)
+        self.reader = self.socket.makefile("rb")
+        self.sequence = 0
+        self.read()
+        self.command("WebDriver:NewSession", capabilities={"alwaysMatch": {}})
+
+    def read(self):
+        length = 0
+        while (digit := self.reader.read(1)) != b":":
+            if not digit.isdigit():
+                raise RuntimeError("Firefox closed its test connection.")
+            length = length * 10 + int(digit)
+        return json.loads(self.reader.read(length))
+
+    def command(self, name, **options):
+        self.sequence += 1
+        data = json.dumps([0, self.sequence, name, options]).encode()
+        self.socket.sendall(str(len(data)).encode() + b":" + data)
+        _, number, error, response = self.read()
+        if error or number != self.sequence:
+            raise RuntimeError(f"{name} failed. {error}")
+        return response.get("value", response) if isinstance(response, dict) else response
+
+
+def make_test_extension(home, site, first):
+    # Only the test archive substitutes a loopback origin and opens a dashboard
+    # at startup. The source checkout and distribution stay untouched.
+    archive = home / "fixture.xpi"
+    with zipfile.ZipFile(archive, "w") as package:
+        folder = ROOT / "extension"
+        for path in folder.rglob("*"):
+            if not path.is_file():
+                continue
+            data = path.read_text()
+            if path.name == "manifest.json":
+                data = data.replace(ORIGIN, "http://127.0.0.1")
+                data = data.replace("default-src", "connect-src " + site + "; default-src")
+            elif path.name == "app.html":
+                data = data.replace("</head>", '<script type="module" src="fixture.js"></script></head>')
+            elif path.name == "background.js":
+                data = data.replace("browser.browserAction.onClicked.addListener(async tab =>",
+                                    "browser.tabs.query({active:true,currentWindow:true}).then(async ([tab]) =>")
+            package.writestr(path.relative_to(folder).as_posix(), data.replace(ORIGIN, site))
+        # Drive the isolated dashboard itself. Firefox 162 restricts remote
+        # script execution in privileged pages, including extension tabs.
+        package.writestr("fixture.js", """
+        const get = selector => document.querySelector(selector);
+        async function until(condition, expectedFailure=false) {
+          for (let i=0; i<600; i++) {
+            if (!expectedFailure && get("footer").dataset.state === "circle-x") throw Error(get("#message").textContent);
+            if (condition()) return;
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+          throw Error("Timed out. " + document.body.innerText);
+        }
+        async function run() {
+          await until(() => !get("#sections").hidden);
+          if (FIRST_RUN) get("#collection button.primary").click();
+          await until(() => get("#collection table")?.textContent.includes("Test song"));
+          const visit = name => get('nav [aria-controls="' + name + '"]').click();
+          const button = label => Array.from(document.querySelectorAll("button")).find(
+            b => b.textContent === label && !b.disabled && b.getClientRects().length);
+          visit("imports");
+          if (FIRST_RUN) {
+            await until(() => button("Add missing songs"));
+            get("#import-artists").value = "TEST_ARTIST";
+            button("Add missing songs").click();
+            await until(() => get("#message").textContent.includes("403") && button("Resume additions"), true);
+          } else {
+            await until(() => button("Resume additions"));
+            button("Resume additions").click();
+            await until(() => get("#imports").textContent.includes("0 remaining"));
+            visit("artists");
+            get("#artists input[type=number]").value = "1";
+            get("#artists input[type=checkbox]").checked = false;
+            button("List artists").click();
+            await until(() => get("#artists table")?.textContent.includes("Test artist"));
+            visit("duplicates");
+            button("Find duplicates").click();
+            await until(() => get("#message").textContent.includes("Found 0"));
+            visit("likes");
+            button("Start liking songs").click();
+            await until(() => get("#message").textContent.includes("1 song liked"));
+            visit("random");
+            get("#random input[type=number]").value = "2";
+            get("#random button.primary").click();
+            await until(() => get("#message").textContent.includes("Created"));
+          }
+        }
+        const report = body => fetch("TEST_SITE/result", {method:"POST", body});
+        run().then(() => report("success"), error => report(String(error)));
+        """.replace("FIRST_RUN", json.dumps(first)).replace("TEST_SITE", site).replace("TEST_ARTIST", ARTIST))
+    return archive
+
+
+def check_browser(home, site, archive, server, first):
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    profile = home / ("first" if first else "second")
+    profile.mkdir()
+    preferences = {"marionette.port": port, "browser.shell.checkDefaultBrowser": False,
+                   "browser.startup.homepage_override.mstone": "ignore",
+                   "browser.aboutwelcome.enabled": False, "datareporting.policy.dataSubmissionEnabled": False,
+                   "browser.newtabpage.enabled": False, "app.normandy.enabled": False,
+                   "network.connectivity-service.enabled": False, "network.captive-portal-service.enabled": False}
+    (profile / "user.js").write_text("".join(
+        f'user_pref("{key}", {json.dumps(value)});\n' for key, value in preferences.items()))
+    args = [os.getenv("FIREFOX", "firefox"), "-no-remote", "-headless", "-marionette", "-profile", str(profile)]
+    process = subprocess.Popen(args, env=dict(os.environ, HOME=str(home), MOZ_HEADLESS_WIDTH="1280",
+                                             MOZ_HEADLESS_HEIGHT="960"))
+    try:
+        driver = Driver(process, port)
+        driver.command("WebDriver:Navigate", url=site + "/")
+        before = driver.command("WebDriver:GetWindowHandles")
+        driver.command("Addon:Install", path=str(archive), temporary=True)
+        extra = wait_for(lambda: set(driver.command("WebDriver:GetWindowHandles")) - set(before))
+        driver.command("WebDriver:SwitchToWindow", handle=extra.pop())
+        result = wait_for(lambda: server.result, 130)
+        if result != "success":
+            raise RuntimeError(result)
+        print("Connected through Firefox.", flush=True)
+        expected = ["FEmusic_liked_playlists", "VLPLsource", ARTIST, "MPRE_one",
+                    "playlist/create", "browse/edit_playlist"]
+        if not first:
+            expected += ["browse/edit_playlist", "like/like", "playlist/create", "VLPLdraw"]
+        assert server.calls == expected, server.calls
+        if os.getenv("MMRPGS_SCREENSHOT"):
+            image = driver.command("WebDriver:TakeScreenshot", full=False)
+            Path(os.environ["MMRPGS_SCREENSHOT"].replace("PROFILE", profile.name)).write_bytes(base64.b64decode(image))
+        driver.command("WebDriver:SwitchToWindow", handle=before[0])
+        driver.command("Marionette:Quit", flags=["eForceQuit"])
+        process.wait(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
+def main():
+    with tempfile.TemporaryDirectory() as work, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Music) as server:
+        server.calls = []
+        site = f"http://127.0.0.1:{server.server_port}"
+        home = Path(work)
+        subprocess.run([sys.executable, str(ROOT / "native/install.py")],
+                       env=dict(os.environ, HOME=work), check=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for first in (True, False):
+                archive = make_test_extension(home, site, first)
+                server.result = None
+                check_browser(home, site, archive, server, first)
+        finally:
+            server.shutdown()
+    print("Firefox resumed additions and ran all five tools without rereading the collection.")
+
+
+if __name__ == "__main__":
+    main()

@@ -8,9 +8,9 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --test",
-    "check": "node scripts/build.mjs --check && node --test && python3 -m unittest discover -s tests",
-    "package": "python3 scripts/package.py"
+    "test": "node scripts/build.mjs --check && node --test && \"${PYTHON:-python3}\" -m unittest discover -s tests",
+    "check": "npm test && \"${PYTHON:-python3}\" scripts/package.py --check",
+    "package": "node scripts/build.mjs --check && \"${PYTHON:-python3}\" scripts/package.py"
   },
   "devDependencies": {
     "lucide-static": "1.94.0",

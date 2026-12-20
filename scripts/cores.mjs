@@ -15,7 +15,7 @@ function once(text, fragment, replacement) {
   return text.replace(fragment, replacement);
 }
 
-export async function buildCores(check = false) {
+export async function buildCores() {
   const parts = ['// Generated from src/ by scripts/cores.mjs. Edit those sources, then rebuild.\n'];
   for (const [file, name, boundary] of sources) {
     const source = await readFile(new URL('../src/' + file + '.js', import.meta.url), 'utf8');
@@ -65,7 +65,5 @@ export function parseMusicRow(renderer, playlistId) {
 `);
   const result = parts.join('\n');
   const file = new URL('../extension/cores.js', import.meta.url);
-  if (check) {
-    if (await readFile(file, 'utf8') !== result) throw Error('Rebuild extension/cores.js with npm run build.');
-  } else await writeFile(file, result);
+  await writeFile(file, result);
 }

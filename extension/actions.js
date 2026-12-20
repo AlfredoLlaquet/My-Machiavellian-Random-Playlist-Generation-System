@@ -531,7 +531,8 @@ function mountLikes(ui) {
   const summary = e('p');
   const runLikes = async fresh => {
     const result = await likeSongs(ui, fresh);
-    ui.report('Finished. ' + number(result.liked) + ' songs liked and ' + number(result.skipped) + ' skipped.');
+    ui.report('Finished. ' + number(result.liked) + (result.liked === 1 ? ' song' : ' songs') +
+      ' liked and ' + number(result.skipped) + ' skipped.');
   };
   const start = run('Start liking songs', () => runLikes(true), 'primary');
   const resume = run('Resume liking songs', () => runLikes(false), 'primary');

@@ -4,7 +4,7 @@ In this file, the agents must maintain the change history, record the decisions 
 
 ## Verification in progress
 
-The 3.0.0 dashboard, helper, installer, generated parser build and offline tests are ready for integration checks. Linux tests have used simulated Music replies, including a collection of 1,534,500 songs. Finish the FreeBSD 15.1 tests with Python 3.11, Node.js 24 and Firefox, verify early and resumed collection reads, check Node.js 20 compatibility, and finish packaging, instructions, checksums and the file map before publishing. No real Music login is needed. The old automatic installer workflow has been retired. Check pushes and proposed changes manually on the QEMU desktops.
+The first FreeBSD 15.1 run passed the Node.js 24 and Python 3.11 tests. Firefox 162.0.2 installed the temporary test copy, used the helper, restarted and created a listening playlist without reading any saved playlists again. The Linux test also exercised a rejected first addition, then resumed and used all five panels after restart. Next, check the shipped archive on FreeBSD, run the extended browser test and both Node.js versions there, finish the user guide and file map, verify the GitHub download and promote the tested revision. Use the simulated site in tests/firefox_smoke.py. No real login is needed. The old automatic installer workflow has been retired. Check pushes and proposed changes manually on the QEMU desktops.
 
 ## Working directives
 
