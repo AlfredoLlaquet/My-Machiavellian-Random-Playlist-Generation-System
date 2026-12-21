@@ -387,13 +387,15 @@ The code in the [Music tab](extension/music.js) gives a request 45 seconds. [The
 
 Use Node.js 20 or 24, npm and Python 3.11 or later with SQLite support. From the repository root in a Unix shell, run the following commands. Set `PYTHON` and `FIREFOX` to the installed programs if their names differ.
 
+The keyboard test below uses `xdotool` on a disposable X11 desktop. Leave its keyboard and mouse alone while the test runs. Firefox 162 requires this method because it refuses WebDriver keystrokes on extension pages. On Firefox versions that allow those keystrokes, omit `MMRPGS_DESKTOP_KEYS=1` to run the test without a visible window.
+
 ```sh
 export PYTHON=python3.11
 export FIREFOX=firefox
 npm ci --ignore-scripts
 npm run check
 "$PYTHON" tests/firefox_smoke.py
-"$PYTHON" tests/firefox_dashboard.py
+MMRPGS_DESKTOP_KEYS=1 "$PYTHON" tests/firefox_dashboard.py
 "$PYTHON" tests/firefox_refresh.py
 ```
 
@@ -405,14 +407,20 @@ For a new version, update [the manifest](extension/manifest.json) and [the helpe
 
 ### What the tests covered
 
+MMRPGS 3.0.2 passed all 190 JavaScript tests on both Node.js 20.20.2 and 24.24.0 on FreeBSD 15.1. All 55 standard Python tests passed with Python 3.11.18 and SQLite 3.54.1. The large database test runs separately on Linux. Both FreeBSD builds reproduced the same 34 files in the ZIP and the same checksum. The seven standalone installers remained unchanged.
+
 The Firefox tests use a simulated Music website on the same computer, disposable home directories and fresh Firefox profiles. A temporary copy of the extension points to the simulation, opens the dashboard at startup and loads a script to operate its controls. These tests exercise the real browser and local storage. They cannot establish how the live website will respond.
 
 - [The two-session test](tests/firefox_smoke.py) checks an incomplete library list and captures the diagnostic text passed to the clipboard and download controls. Music then refuses an addition to a new playlist. After Firefox restarts, the test checks the saved report, resumes the edit and uses the other four tools. It checks the exact request order to catch any second read of the collection or artist.
 - [The dashboard test](tests/firefox_dashboard.py) exercises keyboard controls, saved searches, account changes and exports. It modifies the disposable helper to simulate a failed status read, a disk error while saving a report and a lost connection.
 - [The unattended refresh](tests/firefox_refresh.py) presents 424 library entries with 322 numbered playlists. Three playlist reads fail, and the next playlist has 3,300 entries. Album reading begins with 319 playlists saved. The first 24 album reads fail too. The test expects 321 playlists saved, including two recoveries. After restart it expects silence until **Resume refresh**, then just the outstanding playlist and its album. The test uses a real clock and a short simulated service delay. It does not run overnight by default.
 
+All three tests passed with the extracted download in Firefox 162.0.2 on FreeBSD and Firefox 153.5.1 ESR on Linux. With a five-second delay on every simulated Music response, Firefox on Linux worked for 36 minutes and 59 seconds without intervention. It saved 321 playlists and 320 album credits. After restart, **Resume refresh** needed two requests to finish with 322 playlists and 321 credits. With credits unchecked, a separate run made no album requests until **Read missing album credits**. These runs cover interruptions and recovery over minutes. A full night remains untested.
+
 [The separate scale test](tests/test_database.py) saves 1,534,500 synthetic songs in 341 playlists, reopens the collection before the final playlist and processes 153,450 album credits. It measures two 2,000-song selections, one 5,000-song selection and a local list of 10,000 artists. Those operations exclude Firefox, network requests and playlist creation. To repeat the test, allow several gigabytes of free disk space and run the following command.
 
 ```sh
 MMRPGS_SCALE_TEST=1 python3.11 -m unittest discover -s tests -p test_database.py
 ```
+
+In one Linux run, reopening after 340 playlists and resuming the last one took 0.018 seconds. The helper returned 45,563 bytes without scanning all the songs. The completed database occupied 821,358,592 bytes. After reopening, the 2,000-song selections took 0.450 and 0.241 seconds. Selecting 5,000 took 0.536 seconds and listing the artists took 0.113 seconds. Your collection and hardware will affect the results.
