@@ -20,6 +20,12 @@ In this file, the agents must maintain the change history, record the decisions 
 - Make runtime changes in the owning source file. Keep its toolbar symbol, individual version, canonical installer filename, and documented controls in agreement with the tool catalog. Update affected tests and regenerate installers from the readable sources and shared template.
 - Verify with Node.js 20 or newer. Run `npm ci --ignore-scripts` and `npm run check`. For a new version, run `npm run build` and `npm run package` before the final check. The checks cover the seven standalone installers, the extension archive and the offline tests. The tool-specific checks for writes, recovery, account changes, and packaging are in [mmrpgs.txt](mmrpgs.txt).
 - Keep the root [AGENTS.md](AGENTS.md) at its prescribed one-sentence pointer. When a decision changes how the repository is maintained, record the reason here, identify the affected files and directives, and update the map as paths change.
+- A playlist count is never a reason to interrupt independent work. Check which complete copies exist, what a pending edit might have changed and whether the operation needs a particular missing record. Test both positions of the album checkbox through a restart. Count a recovered playlist once among the saved playlists.
+- Reserve the destination, exact entries or channel before an edit. On restore, check each tool's pending work against the live database. A local backup cannot undo a Music edit. Test the loss of a reply separately from a request that never left Firefox. Keep the report safe to share even when local storage fails.
+
+## Verification in progress
+
+The starting commit for 3.0.2 is `189bfd65adfd1960c7bf5fb1bbb674b177f0dceb`. The reviewed ZIP has SHA-256 `22472ce27db5849e457b1f27d1000d0c2583e652fc4712800d22bcfbd31e4f61`. Linux passed 190 JavaScript tests and 55 standard Python tests. The opt-in database run passed separately. After a host interruption, the FreeBSD checks restarted on a clean desktop in `run-l3j0u8jv`. Verify both Node.js versions, the keyboard test in Firefox 162, the extracted download and the Linux desktop measurements. Verify the release and download both public assets before promotion.
 
 ## Change history and decisions
 
@@ -36,6 +42,10 @@ In this file, the agents must maintain the change history, record the decisions 
 | 2026-12-21 · 3.0.1 | An unreadable page after 424 playlist IDs stopped a first refresh. Preserve the numbered playlists already identified. Warn about the incomplete list and retain every unseen saved playlist. The count is a regression example. Never use it to decide when to stop. | The extension uses the last readable list. The helper records whether discovery finished, including across restarts. Keep the two partial modes separate from full reconciliation in [mmrpgs.txt](mmrpgs.txt). |
 | 2026-12-21 · Diagnostic reports | A short error message alone cannot distinguish a missing field from an empty list. Show copy, preview and download controls after warnings and errors in all five tools and Collection. Preserve the most recent report for each account. | Follow the privacy and recovery rules in [mmrpgs.txt](mmrpgs.txt). Keep unrelated Music data out of reports. The existing settings table and Firefox permissions suffice. |
 | 2026-12-21 · Verification | FreeBSD 15.1 passed all 85 JavaScript tests on both Node.js 20 and 24, all 31 standard Python tests and the extracted ZIP test in Firefox 162.0.2. Wait for navigation and the named button to become available before each test click. The Linux tests also checked the actual text download, the upgrade from 3.0.0 with a pending edit, and 1,534,500 synthetic songs. | The [README](README.md#what-the-tests-covered) explains the simulations. The 3.0.1 ZIP digest is `fc81771e84e7dd8760ea653ae27111ffb203c2479abeeedc6c9532101a5859ea`. |
+| 2026-12-21 · 3.0.2 | A third playlist failure could stop the entire refresh. One failure could prevent the requested album work. Save the original choice, let every playlist have a turn, alternate later attempts with album batches and keep each complete result. | Follow the separate playlist, credit and discovery rules in [mmrpgs.txt](mmrpgs.txt). A missing or malformed list cannot replace a saved copy. An incomplete list cannot authorize removals. |
+| 2026-12-21 · Account data | Preserve the original 3.0.1 database before conversion. Distinguish a complete Music read from a local edit so late replies cannot silently discard newer changes. Keep unfinished scans and their saved destinations across restarts. | Check both versions before opening the database. Test the helper upgrade, a custom folder and a restored backup. Changes to `native/database.py` require a review of every tool's recovery rules. |
+| 2026-12-21 · Music edits | Keep each tool’s outstanding decisions separate. An interrupted creation may already have made a playlist. A lost reply to a subscription, removal or Like must not cause another attempt on the same target. | In `extension/actions.js`, `native/actions.py` and both import modules, verify only what the selected recovery action permits. Keep List Artists exports and local searches available when coverage is incomplete. |
+| 2026-12-21 · Reports and controls | A warning about an earlier playlist could look like a stop at the current playlist. Display progress and the warning separately. Preserve the first reason on resume and offer a usable next action after completion. | Check the controls in Firefox, including a restart. Generate the list of approved messages with `scripts/build.mjs`, and use the same privacy rules when reopening the saved report. Never include a private playlist label in the shared text. |
 
 ## Repository file map
 
@@ -71,26 +81,38 @@ In this file, the agents must maintain the change history, record the decisions 
 | [extension/app.js](extension/app.js) | Connects the panels, displays progress, warnings and errors, opens and exports reports, and handles pause, resume, cancel and Esc. |
 | [extension/diagnostics.js](extension/diagnostics.js) | Records counts, warning summaries and the structure of Music replies. Uses the fixed messages generated in `extension/report-messages.js`. |
 | [extension/music.js](extension/music.js) | Uses the selected Music account in the tab and checks every requested operation. |
-| [extension/connection.js](extension/connection.js) | Exchanges messages with the tab and local helper. Only reads receive automatic retries. |
-| [extension/collection.js](extension/collection.js) | Handles explicit reads, credits, searches, backups and recovery of a selected playlist. |
+| [extension/connection.js](extension/connection.js) | Coordinates Music request timing, checks for contradictory edit results and reassembles large replies from the helper. Only reads receive automatic retries. |
+| [extension/collection.js](extension/collection.js) | Handles explicit reads, scheduling, searches, backups and recovery of a selected playlist. |
+| [extension/albums.js](extension/albums.js) | Reads up to three album pages together, records each outcome and gives due playlist retries a turn. |
 | [extension/imports.js](extension/imports.js) | Reads artist catalogs and releases, presents choices and uses durable addition batches. |
 | [extension/actions.js](extension/actions.js) | Presents the other four tools and performs the requested Music operations. |
 | [native/install.py](native/install.py) | Installs or removes the Firefox helper for the current desktop login. |
-| [native/host.py](native/host.py) | Exchanges length-prefixed messages with the extension and supplies error codes and source lines for reports. |
+| [native/host.py](native/host.py) | Checks versions before opening a collection. Splits replies that exceed the size Firefox allows per message. Supplies error codes and source lines for reports. |
 | [native/database.py](native/database.py) | Stores account data, entries, tracks, credits, refresh progress, the latest report and backups. |
+| [native/albums.py](native/albums.py) | Keeps a persistent queue of album credits, selects work by due time and protects earlier credits during replacement. |
 | [native/imports.py](native/imports.py) | Keeps a draft scan, the completed scan and its pending changes independently. |
 | [native/actions.py](native/actions.py) | Maintains sampling and artist indexes, subscriptions, duplicate choices and rating progress. |
-| [scripts/cores.mjs](scripts/cores.mjs) | Reuses the existing Music parsers without starting the bookmarklets. |
+| [scripts/cores.mjs](scripts/cores.mjs) | Shares the bookmarklet parsers with the extension and adds checks for incomplete or conflicting pages before the helper replaces saved data. |
 | [scripts/package.py](scripts/package.py) | Builds and checks the ready-to-use ZIP, getting the version from the manifest. |
 | [installers/MMRPGS-3.0.0.zip](installers/MMRPGS-3.0.0.zip), [checksum](installers/MMRPGS-3.0.0.zip.sha256) | Supply the exact release files. Generated `extension/cores.js` and `extension/icons/` are included inside the archive. |
 | [installers/MMRPGS-3.0.1.zip](installers/MMRPGS-3.0.1.zip), [checksum](installers/MMRPGS-3.0.1.zip.sha256) | Provide the extension with partial discovery and diagnostic reports, the matching helper, instructions, generated modules, icons and licenses. |
+| [installers/MMRPGS-3.0.2.zip](installers/MMRPGS-3.0.2.zip), [checksum](installers/MMRPGS-3.0.2.zip.sha256) | Supply the matching extension and helper with resumable playlist and album work, instructions, generated modules, icons and licenses. |
+| [tests/connection.test.mjs](tests/connection.test.mjs) | Checks timeouts, shared waits, the original account, cancellation and safe helper reconnection. |
+| [tests/albums.test.mjs](tests/albums.test.mjs), [tests/test_albums.py](tests/test_albums.py) | Check fairness, due times, interrupted batches, new albums, earlier credits and the size of the database work. |
+| [tests/additions.test.mjs](tests/additions.test.mjs) | Checks destination capacity, manual recovery, refused edits and missing replies with a real helper. |
 | [tests/diagnostics.test.mjs](tests/diagnostics.test.mjs) | Checks response summaries, privacy, error location, retry counts and the size of reports during long runs. |
 | [tests/native-fixture.mjs](tests/native-fixture.mjs) | Runs a real helper process with a disposable collection. |
 | [tests/extension.test.mjs](tests/extension.test.mjs) | Checks collection reads, parsing, restart behavior and the Music request boundary. |
 | [tests/imports.test.mjs](tests/imports.test.mjs), [tests/test_imports.py](tests/test_imports.py) | Exercise artist resolution, interruptions, batch recovery and destination selection. |
 | [tests/actions.test.mjs](tests/actions.test.mjs), [tests/test_actions.py](tests/test_actions.py) | Check the four remaining tools against controlled Music responses and saved state. |
+| [tests/random.test.mjs](tests/random.test.mjs) | Exercises collaborator limits, inconclusive playback checks and recovering the correct listening playlist in the saved order. |
+| [tests/artists.test.mjs](tests/artists.test.mjs) | Checks counts, local use, channel aliases, interrupted subscriptions and recovery after restore. |
+| [tests/duplicates.test.mjs](tests/duplicates.test.mjs), [tests/test_duplicates.py](tests/test_duplicates.py) | Check exact playlist entries, the chosen copy, multiple uncertain removals and the 3.0.1 upgrade. |
+| [tests/likes.test.mjs](tests/likes.test.mjs), [tests/test_likes.py](tests/test_likes.py) | Exercise dispatch timing, shared ratings and the difference between a refusal, an unsent Like and a lost reply. |
 | [tests/test_database.py](tests/test_database.py) | Tests storage, installation, recovery, account boundaries and the optional large collection. |
 | [tests/firefox_smoke.py](tests/firefox_smoke.py) | Runs a local test website and two Firefox sessions, checks both export controls and the saved report, and exercises all five tools without a real Music account. |
+| [tests/firefox_refresh.py](tests/firefox_refresh.py) | Leaves Firefox reading 322 numbered playlists and their credits, inspects the saved results, restarts Firefox and checks every request on resume. |
+| [tests/firefox_dashboard.py](tests/firefox_dashboard.py) | Checks keyboard operation, local search, account changes, helper failures and exports in a disposable Firefox profile. |
 
 ### Bookmarklet sources and generated installers
 

@@ -12,7 +12,7 @@ import tempfile
 HOST = "org.thecrumbs.mmrpgs"
 ADDON = "mmrpgs@thecrumbs.org"
 SOURCE = Path(__file__).resolve().parent
-MODULES = ("host.py", "database.py", "imports.py", "actions.py")
+MODULES = ("host.py", "database.py", "imports.py", "actions.py", "albums.py")
 
 
 def write_file(path, content, mode=0o600):
@@ -42,10 +42,20 @@ def main():
     manifest = home / ".mozilla/native-messaging-hosts" / (HOST + ".json")
     launcher = installation / "start"
     configuration = installation / "settings.json"
+    active = installation / "current"
+    slots = (installation / "helper-a", installation / "helper-b")
+    if any(slot.is_symlink() for slot in slots) or (active.exists() and not active.is_symlink()):
+        sys.exit("The helper folders have changed. Check the MMRPGS installation before replacing it.")
     if args.uninstall:
         manifest.unlink(missing_ok=True)
-        for path in (launcher, configuration, *(installation / name for name in MODULES)):
+        for path in (launcher, configuration, active, *(installation / name for name in MODULES)):
             path.unlink(missing_ok=True)
+        for slot in slots:
+            if slot.is_dir():
+                for name in MODULES:
+                    (slot / name).unlink(missing_ok=True)
+                if not any(slot.iterdir()):
+                    slot.rmdir()
         print("The MMRPGS helper was removed. Your collections and backups are unchanged.")
         return
 
@@ -71,10 +81,18 @@ def main():
     modules = {name: (SOURCE / name).read_bytes() for name in MODULES}
     for name, content in modules.items():
         compile(content, str(SOURCE / name), "exec")
+    # Write a complete set of modules away from the running copy. A single
+    # rename switches Firefox to that set even when replacing an older helper.
+    slot = slots[1] if active.is_symlink() and active.readlink() == Path(slots[0].name) else slots[0]
+    slot.mkdir(mode=0o700, exist_ok=True)
     for name, content in modules.items():
-        write_file(installation / name, content)
+        write_file(slot / name, content)
+    with tempfile.TemporaryDirectory(dir=installation) as staging:
+        link = Path(staging) / "current"
+        link.symlink_to(slot.name)
+        link.replace(active)
     write_file(configuration, json.dumps({"directory": str(directory)}).encode())
-    command = shlex.join([sys.executable, "-IB", str(installation / "host.py")])
+    command = shlex.join([sys.executable, "-IB", str(active / "host.py")])
     write_file(launcher, ('#!/bin/sh\nexec ' + command + ' "$@"\n').encode(), 0o700)
     write_file(manifest, json.dumps({
         "name": HOST,
@@ -83,6 +101,9 @@ def main():
         "description": "Open the saved YouTube Music collection for MMRPGS.",
         "allowed_extensions": [ADDON],
     }, indent=2).encode())
+    # Earlier installers put the modules directly beside the launcher.
+    for name in MODULES:
+        (installation / name).unlink(missing_ok=True)
     print(f"Installed the MMRPGS helper in {installation}.")
     print(f"Firefox will start the helper automatically. Collections will be stored in {directory}.")
 

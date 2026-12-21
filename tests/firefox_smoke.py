@@ -165,7 +165,7 @@ class Driver:
         return response.get("value", response) if isinstance(response, dict) else response
 
 
-def make_test_extension(home, site, first):
+def make_test_extension(home, site, first, scenario=None):
     # Only the test archive substitutes a loopback origin and opens a dashboard
     # at startup. The source checkout and distribution stay untouched.
     archive = home / "fixture.xpi"
@@ -186,7 +186,7 @@ def make_test_extension(home, site, first):
             package.writestr(path.relative_to(folder).as_posix(), data.replace(ORIGIN, site))
         # Drive the isolated dashboard itself. Firefox 162 restricts remote
         # script execution in privileged pages, including extension tabs.
-        package.writestr("fixture.js", """
+        package.writestr("fixture.js", (scenario or """
         const get = selector => document.querySelector(selector);
         async function until(condition, expectedFailure=false, label="the expected dashboard state") {
           for (let i=0; i<600; i++) {
@@ -197,7 +197,7 @@ def make_test_extension(home, site, first):
           throw Error("Timed out waiting for " + label + ". " + document.body.innerText);
         }
         async function run() {
-          await until(() => !get("#sections").hidden);
+          await until(() => !get("#sections").hidden && !get("#sections").inert);
           let warnedWhileReading = false;
           if (FIRST_RUN) {
             const notice = get("#running-warning");
@@ -207,12 +207,13 @@ def make_test_extension(home, site, first):
             }).observe(notice, {childList:true});
             get("#collection button.primary").click();
           }
-          await until(() => get("#collection table")?.textContent.includes("Test song"));
+          await until(() => get("#process").hidden && !get("#sections").inert &&
+            get("#collection table")?.textContent.includes("Test song"));
           const button = label => Array.from(document.querySelectorAll("button")).find(
-            b => b.textContent === label && !b.disabled && b.getClientRects().length);
+            b => b.textContent === label && !b.disabled && !b.closest("[inert]") && b.getClientRects().length);
           async function visit(name, label) {
             const tab = get('nav [aria-controls="' + name + '"]');
-            await until(() => get("#process").hidden && !tab.disabled, false, "navigation to " + name);
+            await until(() => get("#process").hidden && !get("#sections").inert && !tab.disabled, false, "navigation to " + name);
             tab.click();
             await until(() => !get("#" + name).hidden && button(label), false, label);
           }
@@ -256,6 +257,9 @@ def make_test_extension(home, site, first):
             get("#import-artists").value = "TEST_ARTIST";
             button("Add missing songs").click();
             await until(() => get("#message").textContent.includes("403") && button("Resume additions"), true);
+            if (!get("#message").textContent.includes("Resume additions") ||
+                !get("#message").textContent.includes("kept 1 song in the queue"))
+              throw Error("The refusal did not say what was saved or how to continue.");
             if (get("#report-actions").hidden || get("footer").dataset.state !== "circle-x")
               throw Error("The failed write needs diagnostic controls.");
             checkReport("Tool: Add Songs", "HTTP 403", "Result: Failed", "browse/edit_playlist");
@@ -268,7 +272,19 @@ def make_test_extension(home, site, first):
             get("#artists input[type=number]").value = "1";
             get("#artists input[type=checkbox]").checked = false;
             button("List artists").click();
-            await until(() => get("#artists table")?.textContent.includes("Test artist"));
+            await until(() => get("#artists table")?.textContent.includes("Test artist") &&
+              button("Copy list") && button("Download list"));
+            let names, filename, download;
+            const click = HTMLAnchorElement.prototype.click, makeURL = URL.createObjectURL;
+            Object.defineProperty(navigator.clipboard, "writeText", {value:async text => {names = text;}});
+            HTMLAnchorElement.prototype.click = function() { filename = this.download; };
+            URL.createObjectURL = blob => {download = blob.text(); return makeURL(blob);};
+            button("Copy list").click();
+            button("Download list").click();
+            HTMLAnchorElement.prototype.click = click;
+            URL.createObjectURL = makeURL;
+            if (!names?.includes("Test artist") || filename !== "MMRPGS-artists.csv" ||
+                await download !== names + "\\n") throw Error("The artist exports differ from the displayed list.");
             await visit("duplicates", "Find duplicates");
             button("Find duplicates").click();
             await until(() => get("#message").textContent.includes("Found 0"));
@@ -283,11 +299,11 @@ def make_test_extension(home, site, first):
         }
         const report = body => fetch("TEST_SITE/result", {method:"POST", body});
         run().then(() => report("success"), error => report(String(error)));
-        """.replace("FIRST_RUN", json.dumps(first)).replace("TEST_SITE", site).replace("TEST_ARTIST", ARTIST))
+        """).replace("FIRST_RUN", json.dumps(first)).replace("TEST_SITE", site).replace("TEST_ARTIST", ARTIST))
     return archive
 
 
-def check_browser(home, site, archive, server, first):
+def check_browser(home, site, archive, server, first, *, verify_requests=None, timeout=180, desktop=False):
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
@@ -301,8 +317,14 @@ def check_browser(home, site, archive, server, first):
     (profile / "user.js").write_text("".join(
         f'user_pref("{key}", {json.dumps(value)});\n' for key, value in preferences.items()))
     args = [os.getenv("FIREFOX", "firefox"), "-no-remote", "-headless", "-marionette", "-profile", str(profile)]
-    process = subprocess.Popen(args, env=dict(os.environ, HOME=str(home), MOZ_HEADLESS_WIDTH="1280",
-                                             MOZ_HEADLESS_HEIGHT="960"))
+    environment = dict(os.environ, HOME=str(home), MOZ_HEADLESS_WIDTH="1280", MOZ_HEADLESS_HEIGHT="960")
+    if desktop:
+        args.remove("-headless")
+        environment.pop("MOZ_HEADLESS", None)
+        environment.update(GDK_BACKEND="x11", MOZ_ENABLE_WAYLAND="0")
+        if (Path.home() / ".Xauthority").is_file():
+            environment.setdefault("XAUTHORITY", str(Path.home() / ".Xauthority"))
+    process = subprocess.Popen(args, env=environment)
     try:
         driver = Driver(process, port)
         driver.command("WebDriver:Navigate", url=site + "/")
@@ -310,7 +332,10 @@ def check_browser(home, site, archive, server, first):
         driver.command("Addon:Install", path=str(archive), temporary=True)
         extra = wait_for(lambda: set(driver.command("WebDriver:GetWindowHandles")) - set(before))
         driver.command("WebDriver:SwitchToWindow", handle=extra.pop())
-        result = wait_for(lambda: server.result, 130)
+        # A local control test can now send real keystrokes to the focused tab.
+        server.desktop_pid = process.pid if desktop else None
+        server.driver = driver
+        result = wait_for(lambda: server.result, timeout)
         if result != "success":
             raise RuntimeError(result)
         print("Connected through Firefox.", flush=True)
@@ -318,7 +343,10 @@ def check_browser(home, site, archive, server, first):
                     "playlist/create", "browse/edit_playlist"]
         if not first:
             expected += ["browse/edit_playlist", "like/like", "playlist/create", "VLPLdraw"]
-        assert server.calls == expected, server.calls
+        if verify_requests:
+            verify_requests(first)
+        else:
+            assert server.calls == expected, server.calls
         if os.getenv("MMRPGS_SCREENSHOT"):
             image = driver.command("WebDriver:TakeScreenshot", full=False)
             Path(os.environ["MMRPGS_SCREENSHOT"].replace("PROFILE", profile.name)).write_bytes(base64.b64decode(image))

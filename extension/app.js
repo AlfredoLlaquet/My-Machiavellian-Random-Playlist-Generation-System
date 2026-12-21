@@ -2,7 +2,7 @@ import {connectDatabase, connectMusic} from './connection.js';
 import {mountCollection, refreshPlaylist} from './collection.js';
 import {mountImports} from './imports.js';
 import {mountActions} from './actions.js';
-import {createReport} from './diagnostics.js';
+import {createReport, checkedReport} from './diagnostics.js';
 
 const byId = id => document.getElementById(id);
 const source = Number(new URLSearchParams(location.search).get('music'));
@@ -21,13 +21,18 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-let active = 'collection', current, disconnected = false;
+let active = 'collection', current, disconnected = false, updating = true;
 let database, lastReport = '';
 const environment = {app:browser.runtime.getManifest().version};
+const navigation = document.querySelector('nav');
+const sections = byId('sections');
 const dialog = byId('diagnostic');
 const actions = byId('report-actions');
+const storageNotice = byId('report-storage');
+const notice = byId('running-warning');
 const newReport = title => createReport(tools.find(tool => tool[0] === active)[1], title, environment);
 function preview() {
+  byId('preview-actions').lastChild.textContent = '';
   byId('report-text').value = lastReport;
   if (!dialog.open) dialog.showModal();
 }
@@ -35,19 +40,24 @@ byId('latest-report').onclick = preview;
 byId('close-report').onclick = () => dialog.close();
 for (const area of [actions, byId('preview-actions')]) {
   const notice = el('span', {role:'status'});
+  // Keep the preview stable if a long-running operation finishes while it is open.
+  const contents = () => area === actions ? lastReport : byId('report-text').value;
   const copy = async () => {
+    const text = contents();
     try {
-      await navigator.clipboard.writeText(lastReport);
-      notice.textContent = 'Report copied.';
+      await navigator.clipboard.writeText(text);
+      if (text === contents()) notice.textContent = 'Report copied.';
     } catch {
-      preview();
+      if (!dialog.open) preview();
+      byId('report-text').value = text;
+      byId('report-text').focus();
       byId('report-text').select();
       byId('preview-actions').lastChild.textContent = 'Firefox could not copy the report. Press Ctrl+C to copy the selected text.';
     }
   };
   const download = () => {
     try {
-      const url = URL.createObjectURL(new Blob([lastReport], {type:'text/plain;charset=utf-8'}));
+      const url = URL.createObjectURL(new Blob([contents()], {type:'text/plain;charset=utf-8'}));
       const stamp = new Date().toISOString().slice(0,19).replaceAll(':','-');
       const link = el('a', {download:'MMRPGS-report-' + stamp + '.txt', href:url, hidden:true});
       document.body.append(link);
@@ -66,8 +76,10 @@ for (const area of [actions, byId('preview-actions')]) {
 function remember(text) {
   lastReport = text;
   byId('latest-report').hidden = false;
-  for (const area of [actions, byId('preview-actions')]) area.lastChild.textContent = '';
-  if (dialog.open) preview();
+  storageNotice.hidden = true;
+  actions.lastChild.textContent = '';
+  if (dialog.open && byId('report-text').value !== text)
+    byId('preview-actions').lastChild.textContent = 'A newer report is available. Close this preview and open Latest diagnostic report to see it.';
 }
 async function saveReport(text, finished = true) {
   remember(text);
@@ -76,27 +88,30 @@ async function saveReport(text, finished = true) {
     if (!database || disconnected) throw new Error();
     await database('diagnostics.save', {text});
   } catch {
-    if (text === lastReport) actions.lastChild.textContent = 'This report is available only in this tab.';
+    if (text === lastReport && finished) storageNotice.hidden = false;
   }
 }
-function warn(message, facts, reason, earlierDiscovery) {
-  if (!current) return;
+function warn(message, facts, reason, earlierDiscovery, privateMessage) {
+  if (!current || disconnected) return;
   current.log.warn(message, facts, reason, earlierDiscovery);
-  const notice = byId('running-warning');
-  if (notice.hidden || notice.textContent !== message) {
-    notice.hidden = false;
-    notice.textContent = message;
-  }
+  // The dashboard can identify a playlist. The shareable report must never name it.
+  const display = privateMessage || message;
+  current.waiting = !!facts?.['Wait in seconds'];
+  notice.hidden = current.finishing || current.canceled || (current.waiting && current.paused);
+  if (notice.textContent !== display) notice.textContent = display;
   // A refresh may run for hours. Save the first warning before reading further.
   if (current.log.warnings === 1) void saveReport(current.log.render('In progress with warnings'), false);
 }
 const refreshers = [];
 const sleep = n => new Promise(resolve => setTimeout(resolve, n));
 function show(message, state) {
-  if (state === 'circle-x' || state === 'circle-check') byId('running-warning').hidden = true;
+  if (state === 'circle-x' || state === 'circle-check') notice.hidden = true;
   byId('message').textContent = message;
   byId('signal').src = 'icons/' + state + '.svg';
-  document.querySelector('footer').dataset.state = state;
+  const footer = document.querySelector('footer');
+  footer.dataset.state = state;
+  footer.scrollTop = 0;
+  byId('message').parentElement.scrollTop = 0;
 }
 function error(reason) {
   show(reason?.message || String(reason), 'circle-x');
@@ -106,19 +121,57 @@ function error(reason) {
 function lost(reason) {
   if (disconnected) return;
   disconnected = true;
+  byId('stale').hidden = true;
   byId('start').hidden = false;
-  byId('start-title').textContent = 'Could not open the collection';
+  byId('start-title').textContent = sections.hidden ? 'Could not open the collection' : 'The connection to the collection closed';
   byId('start-text').textContent = reason.message;
   byId('reconnect').hidden = false;
-  byId('sections').hidden = true;
-  byId('account').textContent = 'Disconnected';
+  // An artist list may still be useful even when its subscriptions had to stop.
+  // Keep the list, its exports and the report available without the helper.
+  lockControls();
+  byId('process').hidden = true;
+  byId('account').textContent = accountLabel() + ' · Disconnected';
   error(reason);
 }
+function lockControls() {
+  const controls = document.querySelectorAll('nav button:enabled, #sections :is([data-run],input,select,textarea:not([readonly])):enabled');
+  for (const control of controls) control.disabled = true;
+  return () => {
+    if (!disconnected) for (const control of controls) control.disabled = false;
+  };
+}
 async function refresh() {
-  for (const update of refreshers) await update();
+  // New buttons can appear while a panel is still loading. Keep the whole
+  // panel inactive until every control describes the same saved state.
+  updating = true;
+  sections.inert = true;
+  byId('reload-controls').disabled = true;
+  try {
+    for (const update of refreshers) await update();
+    if (!disconnected) {
+      byId('stale').hidden = true;
+      sections.hidden = false;
+    }
+  } catch (reason) {
+    if (!disconnected) {
+      sections.hidden = true;
+      byId('stale').hidden = false;
+    }
+    throw reason;
+  } finally {
+    updating = false;
+    byId('reload-controls').disabled = sections.inert = !!current && !disconnected;
+    if (disconnected) lockControls();
+  }
 }
 async function checkpoint() {
-  while (current?.paused && !current.canceled && !disconnected) await sleep(120);
+  while (current?.paused && !current.canceled && !disconnected) {
+    if (!current.pauseReached) {
+      current.pauseReached = true;
+      show('Paused. Resume continues this operation. Cancel stops it and keeps completed changes.', 'triangle-alert');
+    }
+    await sleep(120);
+  }
   if (current?.canceled || disconnected)
     throw Object.assign(new Error('Stopped.'), {canceled:true, unsent:true, fatal:disconnected});
 }
@@ -129,84 +182,169 @@ async function delay(ms) {
   }
   await checkpoint();
 }
+async function waitForMusic(ms) {
+  const job = current;
+  const warning = notice.textContent;
+  try { await delay(ms); }
+  finally {
+    if (job?.waiting && current === job && notice.textContent === warning) {
+      job.waiting = false;
+      notice.hidden = true;
+    }
+  }
+}
 function report(message) {
   if (disconnected) return;
   if (current) current.detail = message;
   if (!current?.paused && !current?.canceled) show(message, current ? 'activity' : 'circle-check');
 }
+function recoveryControl(job) {
+  if (active !== 'collection' || sections.hidden) return;
+  const credits = byId(active).querySelector('[data-recovery=albums]:enabled');
+  if (job.title === 'Read missing album credits') return credits;
+  if (['Resume refresh','Refresh entire collection','Refresh selected playlists','Read all unread playlists'].includes(job.title))
+    return byId(active).querySelector('[data-recovery=refresh]:enabled') || credits;
+}
+function stopped() {
+  const recovery = recoveryControl(current);
+  const next = recovery?.matches('button') ? ' Choose ' + recovery.textContent + ' in ' + byId('page-title').textContent +
+    ' to continue.' : '';
+  return 'Stopped. Completed changes stay in place.' + next;
+}
+document.addEventListener('focusin', event => {
+  if (current) current.returnFocus = byId('process').contains(event.target);
+});
 async function run(title, action) {
-  if (current || disconnected) return;
-  const controls = [...document.querySelectorAll('[data-run]:enabled, nav button:enabled')];
-  current = {title, detail:'', canceled:false, paused:false, log:newReport(title)};
-  actions.hidden = true;
-  for (const button of controls) button.disabled = true;
+  if (current || disconnected || updating || sections.hidden) return;
+  const origin = document.activeElement;
+  const keyboard = sections.contains(origin) && origin.matches(':focus-visible');
+  const job = current = {title, detail:'', canceled:false, paused:false, log:newReport(title)};
+  const unlock = lockControls();
+  actions.hidden = storageNotice.hidden = notice.hidden = true;
   byId('pause').textContent = 'Pause';
   byId('pause').disabled = byId('stop').disabled = false;
   byId('process').hidden = false;
+  if (keyboard) byId('pause').focus({preventScroll:true});
   report(title + '…');
+  let failure, stale;
   try {
-    await action();
-    if (!disconnected) {
-      byId('running-warning').hidden = true;
-      const {detail, log} = current;
-      const result = detail === title + '…' ? '' : detail;
-      if (log.warnings) {
-        const more = log.warnings > 1 ? ' Warnings recorded: ' + log.warnings + '.' : '';
-        show([result, log.firstWarning + more].filter(Boolean).join(' '), 'triangle-alert');
-        await saveReport(log.render('Finished with warnings'));
-      } else show(result || 'Ready.', 'circle-check');
-    }
-  } catch (reason) {
-    if (!disconnected) {
-      if (reason?.canceled) {
-        show('Stopped. Changes already made are kept.', 'triangle-alert');
-        if (current.log.warnings) await saveReport(current.log.render('Stopped with warnings'));
-      } else await error(reason);
+    try { await action(); }
+    catch (reason) { failure = reason; }
+    if (disconnected) return;
+    job.finishing = true;
+    notice.hidden = true;
+    byId('pause').disabled = byId('stop').disabled = true;
+    show('Updating the dashboard from your saved collection…', 'activity');
+    try { await refresh(); }
+    catch (reason) { stale = reason; }
+    if (disconnected) return;
+    const {log, detail} = job;
+    if (stale) log.warn('MMRPGS could not update the dashboard controls.', {}, stale);
+    if (failure && !failure.canceled) await error(failure);
+    else {
+      const result = failure?.canceled ? stopped() : detail === title + '…' ? 'Ready.' : detail;
+      if (stale) {
+        await saveReport(log.render('Failed', stale));
+        show(result + ' ' + stale.message + ' Choose Reload saved progress to update the controls.', 'circle-x');
+      } else if (log.warnings) {
+        await saveReport(log.render(failure ? 'Stopped with warnings' : 'Finished with warnings'));
+        if (!disconnected) show(result + ' ' + log.warnings.toLocaleString('en-US') +
+          (log.warnings === 1 ? ' warning recorded.' : ' warnings recorded.'), 'triangle-alert');
+      } else show(result, failure ? 'triangle-alert' : 'circle-check');
     }
   } finally {
     current = null;
-    byId('running-warning').hidden = true;
-    byId('process').hidden = true;
-    for (const button of controls) button.disabled = false;
-    if (!disconnected) await refresh().catch(error);
+    byId('reload-controls').disabled = sections.inert = false;
+    byId('process').hidden = notice.hidden = true;
+    unlock();
+    // Leave focus alone if the reader moved elsewhere during the operation.
+    if (job.returnFocus && !dialog.open) {
+      const target = disconnected ? byId('retry') : stale ? byId('reload-controls') :
+        origin.matches(':enabled') && origin.getClientRects().length ? origin : recoveryControl(job) || byId('page-title');
+      target.focus();
+    }
   }
 }
 byId('pause').onclick = () => {
-  if (!current) return;
+  if (!current || current.finishing || current.canceled) return;
   current.paused = !current.paused;
+  current.pauseReached = false;
+  if (current.waiting) notice.hidden = current.paused;
   byId('pause').textContent = current.paused ? 'Resume' : 'Pause';
-  show(current.paused ? 'Pausing after the current request. Press Resume to continue.' : current.detail,
+  show(current.paused ? 'Pausing after outstanding requests finish. Choose Resume to continue.' : current.detail,
     current.paused ? 'triangle-alert' : 'activity');
 };
 byId('stop').onclick = () => {
-  if (!current) return;
+  if (!current || current.finishing || current.canceled) return;
   current.canceled = true;
   current.paused = false;
+  notice.hidden = true;
   byId('pause').disabled = byId('stop').disabled = true;
   show('Stopping after the current request…', 'activity');
 };
 byId('retry').onclick = () => location.reload();
 byId('open-source').onclick = async event => {
   event.preventDefault();
-  try { await browser.tabs.update(source, {active:true}); }
-  catch { await browser.tabs.create({url:'https://music.youtube.com/'}); }
+  try {
+    const tab = await browser.tabs.get(source);
+    if (!tab.url?.startsWith('https://music.youtube.com/')) throw new Error('The Music tab has closed.');
+    await browser.tabs.update(source, {active:true});
+    await browser.windows.update(tab.windowId, {focused:true});
+  }
+  catch {
+    await browser.tabs.create({url:'https://music.youtube.com/'});
+    if (!current && !disconnected) show('The original Music tab is unavailable. Close this dashboard and open MMRPGS from the new Music tab.', 'triangle-alert');
+  }
 };
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !dialog.open && !current && !event.defaultPrevented) window.close();
+  if (event.key === 'Escape' && !dialog.open && !current && !updating && !event.defaultPrevented && !event.isComposing) window.close();
 });
 window.addEventListener('unhandledrejection', event => error(event.reason));
+function accountLabel() {
+  const account = history.state?.musicAccount;
+  return account ? 'Music account · ' + account.slice(0,8) : 'No Music account connected';
+}
+async function loadPanel(id, label) {
+  if (current || disconnected || updating) return;
+  const unlock = lockControls();
+  sections.hidden = true;
+  byId(active).hidden = true;
+  active = id;
+  byId(id).hidden = false;
+  for (const option of navigation.children)
+    option.setAttribute('aria-current', String(option.getAttribute('aria-controls') === id));
+  document.title = label + ' · MMRPGS';
+  byId('page-title').textContent = label;
+  byId('page-title').focus();
+  if (storageNotice.hidden) actions.hidden = true;
+  show('Loading ' + label + ' from your saved collection…', 'activity');
+  try {
+    await refresh();
+    if (!disconnected) show('Ready. MMRPGS loaded your saved progress from this computer.', 'circle-check');
+  } catch (reason) {
+    if (!disconnected) await error(reason);
+  } finally { unlock(); }
+}
+byId('reload-controls').onclick = () => loadPanel(active, byId('page-title').textContent);
 async function start() {
   try {
     environment.firefox = (await browser.runtime.getBrowserInfo()).version;
     environment.os = (await browser.runtime.getPlatformInfo()).os;
   } catch { /* A missing version never prevents a connection. */ }
-  const music = await connectMusic(source, checkpoint, delay, (...args) => {
+  const music = await connectMusic(source, checkpoint, waitForMusic, (...args) => {
     try { current?.log.music(...args); }
     catch { /* Recording a reply must never change the result of a write. */ }
-  });
-  database = connectDatabase(browser.runtime.connectNative('org.thecrumbs.mmrpgs'), music.user, lost);
+  }, warn);
+  // Reconnect and browser reload both return to this history entry. Bind the
+  // dashboard to the original account before opening any database. Keep the
+  // account digest out of the URL and the diagnostic report.
+  if (history.state?.musicAccount && history.state.musicAccount !== music.user)
+    throw new Error('YouTube Music is using a different account. Switch back to the original account in the Music tab, then choose Reconnect. To use another account, close this dashboard and open MMRPGS from that account’s Music tab.');
+  history.replaceState({musicAccount:music.user}, '');
+  const openHelper = () => browser.runtime.connectNative('org.thecrumbs.mmrpgs');
+  database = connectDatabase(openHelper(), music.user, lost, openHelper, warn);
   const db = (op, data) => {
-    current?.log.database(op);
+    if (current && !current.finishing) current.log.database(op);
     return database(op, data);
   };
   const ui = {
@@ -214,41 +352,32 @@ async function start() {
     progress:facts => current?.log.progress(facts),
     discoveryDetails:reason => current?.log.discoveryDetails(reason),
     active:() => active, section:byId, confirm:async text => window.confirm(text),
-    onRefresh:update => refreshers.push(update), refreshPlaylist:id => refreshPlaylist(ui, id)
+    onRefresh:update => refreshers.push(update), refreshPlaylist:(id,options) => refreshPlaylist(ui, id, options)
   };
   await db('collection.status');
   const saved = await db('diagnostics.load').catch(reason => {
     if (!reason.message?.includes('does not recognize this operation')) throw reason;
     throw new Error('Install the updated helper by running python3.11 native/install.py in the new MMRPGS folder, then reconnect.');
   });
-  if (typeof saved === 'string' && saved.startsWith('MMRPGS diagnostic report\n')) remember(saved);
-  byId('account').textContent = 'Music account · ' + music.user.slice(0,8);
+  const text = checkedReport(saved);
+  if (text) remember(text);
+  byId('account').textContent = accountLabel();
   for (const [id,label,icon] of tools) {
     const panel = el('section', {id, 'aria-label':label, class:'stack', hidden:active !== id});
     byId('sections').append(panel);
     const button = el('button', {type:'button', 'aria-controls':id, 'aria-current':String(active === id)},
       el('img', {src:'icons/' + icon + '.svg', alt:'', width:19, height:19}), label);
-    button.onclick = async () => {
-      if (current || disconnected || active === id) return;
-      byId(active).hidden = true;
-      active = id;
-      panel.hidden = false;
-      for (const option of document.querySelectorAll('nav button'))
-        option.setAttribute('aria-current', String(option === button));
-      document.title = label + ' · MMRPGS';
-      byId('page-title').textContent = label;
-      window.scrollTo(0,0);
-      document.querySelector('main').scrollTop = 0;
-      await refresh().catch(error);
-    };
-    document.querySelector('nav').append(button);
+    button.onclick = () => { if (active !== id) return loadPanel(id, label); };
+    navigation.append(button);
   }
   mountCollection(ui);
   mountImports(ui);
   mountActions(ui);
   await refresh();
-  byId('sections').hidden = false;
   byId('start').hidden = true;
   report('Connected. Collection data comes from your computer.');
 }
-start().catch(lost);
+start().catch(reason => {
+  updating = false;
+  lost(reason);
+});

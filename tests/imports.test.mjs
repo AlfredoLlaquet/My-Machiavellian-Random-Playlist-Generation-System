@@ -4,6 +4,14 @@ import {scanArtists, addFromCatalog, checkSavedAdditions} from '../extension/imp
 import {refreshPlaylist} from '../extension/collection.js';
 import {createReport} from '../extension/diagnostics.js';
 import {nativeFixture as fixture} from './native-fixture.mjs';
+import {makeCollectionImporterCore} from '../extension/cores.js';
+
+test('An older catalog page must belong to the requested shelf', () => {
+  const core = makeCollectionImporterCore({});
+  const page = {continuationContents:{musicShelfContinuation:{targetId:'original', contents:[]}}};
+  assert.equal(core.continuationScope(page, 'original', 'contents').targetId, 'original');
+  assert.throws(() => core.continuationScope(page, 'other', 'contents'), /different catalog/);
+});
 
 const video = i => 'v' + String(i).padStart(10, '0');
 const first = 'UC' + 'A'.repeat(22);
@@ -300,4 +308,340 @@ test('An explicit URL recovers a missing creation reply using only the supplied 
   await ui.db('imports.resolve', {job: last.id, token: pending.token, id: playlistId});
   assert.equal((await addFromCatalog(ui, last.id)).added, 1);
   assert.deepEqual(actions, [first, 'MPRE_one', 'playlist/create', 'VL' + playlistId, 'browse/edit_playlist']);
+});
+
+test('An undecided name cannot block another artist, and later choices reuse a shared compilation', async t => {
+  const ui = await fixture(t);
+  const third = 'UC' + 'C'.repeat(22);
+  const pages = [];
+  ui.post = async (endpoint, {browseId}) => {
+    pages.push(browseId || endpoint);
+    if (endpoint === 'search') return {contents: {musicShelfRenderer: {contents: [
+      card('Twins', second), card('Twins', third)
+    ]}}};
+    if (browseId === first) return profile(first, 'Solo', ['MPRE_shared']);
+    if (browseId === second || browseId === third) return profile(browseId, 'Twins', ['MPRE_shared']);
+    if (browseId === 'MPRE_shared') return album([
+      track(1, first, 'Solo'), track(2, second, 'Twins'), track(3, third, 'Twins'),
+      track(4, null, 'Twins'), track(1, first, 'Solo')
+    ], first, 'Various Artists');
+    throw Error('Unexpected request.');
+  };
+  assert.equal(await scanArtists(ui, 'Twins, ' + first), null);
+  const {scan} = await ui.db('imports.status');
+  assert.equal(scan.undecided, 2);
+  assert.equal(scan.artistsRead, 1);
+  assert.equal(scan.releasesRead, 1);
+  assert.equal(scan.found, 1);
+  await ui.restart();
+  await ui.db('imports.choose', {job: scan.id, decisions: [{index: 0, id: second, use: true}]});
+  assert.equal(await scanArtists(ui), null);
+  assert.equal((await ui.db('imports.status')).scan.found, 2);
+  await ui.restart();
+  await ui.db('imports.choose', {job: scan.id, decisions: [{index: 0, id: third, use: true}]});
+  const last = await scanArtists(ui);
+  assert.equal(last.matched, 3);
+  assert.deepEqual((await ui.db('imports.tracks', {job: last.id})).map(x => x.id), [video(1), video(2), video(3)]);
+  assert.deepEqual(pages, ['search', second, third, first, 'MPRE_shared', second, third]);
+});
+
+test('A later namesake removes ambiguous credits locally after other releases have been read', async t => {
+  const ui = await fixture(t);
+  const calls = [], delays = [];
+  let clock = 5000, attempts = 0;
+  ui.now = () => clock;
+  ui.delay = async ms => { clock += ms; delays.push(ms); };
+  ui.post = async (endpoint, {browseId}, options) => {
+    assert.equal(endpoint, 'browse');
+    assert.equal(options.managedRetry, true);
+    calls.push(browseId);
+    if (browseId === first) return profile(first, 'Twins', ['MPRE_text', 'MPRE_linked']);
+    if (browseId === second) {
+      if (++attempts < 3) throw Object.assign(Error('Timeout'), {httpStatus: 503});
+      return profile(second, 'Twins', ['MPRE_text', 'MPRE_linked']);
+    }
+    if (browseId === 'MPRE_text') {
+      const result = album([track(0, null, 'Twins'), track(1, null, 'Twins')], first, 'Twins');
+      delete result.header.musicResponsiveHeaderRenderer.straplineTextOne.runs[0].navigationEndpoint;
+      return result;
+    }
+    if (browseId === 'MPRE_linked') return album([track(1, second, 'Twins')], second, 'Twins');
+    throw Error('Unexpected request.');
+  };
+  const last = await scanArtists(ui, second + ', ' + first);
+  assert.deepEqual(calls, [second, first, 'MPRE_text', 'MPRE_linked', second, second]);
+  assert.equal(delays.length, 2);
+  assert.ok(delays[0] >= 1000 && delays[0] < 1250);
+  assert.ok(delays[1] >= 3000 && delays[1] < 3250);
+  assert.equal(last.matched, 2);
+  assert.equal(last.recovered, 1);
+  assert.equal(last.unfinished, 0);
+  assert.equal(last.found, 1);
+  const tracks = await ui.db('imports.tracks', {job: last.id});
+  assert.equal(tracks[0].id, video(1));
+  assert.equal(tracks[0].owner.id, second);
+});
+
+test('A missing preview leaves both namesakes available for a decision', async t => {
+  const ui = await fixture(t);
+  const {warnings} = recordDiagnostics(ui);
+  const calls = [];
+  ui.post = async (endpoint, {browseId}) => {
+    calls.push(browseId || endpoint);
+    if (endpoint === 'search') return {contents: {musicShelfRenderer: {contents: [
+      card('Twins', first), card('Twins', second)
+    ]}}};
+    if (browseId === first) throw Object.assign(Error('Missing profile.'), {httpStatus: 404});
+    if (browseId === second) return profile(second, 'Twins', ['MPRE_next']);
+    if (browseId === 'MPRE_next') return album([track(0, second, 'Twins')], second, 'Twins');
+    throw Error('Unexpected request.');
+  };
+  assert.equal(await scanArtists(ui, 'Twins'), null);
+  const {scan} = await ui.db('imports.status');
+  assert.equal(scan.undecided, 2);
+  assert.equal(scan.skipped, 0);
+  assert.equal(warnings[0].status, 404);
+  await ui.db('imports.choose', {job: scan.id, decisions: [
+    {index: 0, id: first, use: false}, {index: 0, id: second, use: true}
+  ]});
+  await ui.restart();
+  assert.equal((await scanArtists(ui)).found, 1);
+  assert.deepEqual(calls, ['search', first, second, second, 'MPRE_next']);
+});
+
+test('An unreadable track cannot turn a release into a complete empty list', async t => {
+  const ui = await fixture(t);
+  let brokenReads = 0;
+  ui.post = async (_, {browseId}) => {
+    if (browseId === first) return profile(first, 'Artist', ['MPRE_broken', 'MPRE_empty']);
+    if (browseId === 'MPRE_empty') return album([]);
+    if (browseId === 'MPRE_broken') {
+      brokenReads++;
+      return album([{}, track(1, first, 'Artist')]);
+    }
+    throw Error('Unexpected request.');
+  };
+  assert.equal(await scanArtists(ui, first), null);
+  const {scan} = await ui.db('imports.status');
+  assert.equal(scan.releasesRead, 1);
+  assert.equal(scan.found, 0);
+  assert.equal(scan.unfinished, 1);
+  assert.equal(brokenReads, 3);
+  assert.equal((await ui.db('imports.releases', {job: scan.id}))[0].album, 'MPRE_broken');
+});
+
+test('A missing release list does not discard releases from the same artist or the next artist', async t => {
+  const ui = await fixture(t);
+  const calls = [];
+  ui.post = async (_, {browseId}) => {
+    calls.push(browseId);
+    if (browseId === first) {
+      const result = profile(first, 'First', ['MPRE_early']);
+      const shelf = result.contents.musicCarouselShelfRenderer;
+      shelf.header.musicCarouselShelfBasicHeaderRenderer.title.navigationEndpoint = {
+        browseEndpoint: {browseId: 'MPADfirst', params: 'more'}
+      };
+      return result;
+    }
+    if (browseId === 'MPADfirst') return {contents: {}};
+    if (browseId === second) return profile(second, 'Second', ['MPRE_late']);
+    if (browseId === 'MPRE_early') return album([track(1, first, 'First')], first, 'First');
+    if (browseId === 'MPRE_late') return album([track(2, second, 'Second')], second, 'Second');
+    throw Error('Unexpected request.');
+  };
+  assert.equal(await scanArtists(ui, first + ',' + second), null);
+  const {scan} = await ui.db('imports.status');
+  assert.deepEqual([scan.artistsRead, scan.releasesRead, scan.unfinished, scan.found], [1, 2, 1, 2]);
+  assert.equal(calls.filter(id => id === 'MPADfirst').length, 3);
+  assert.equal(calls.filter(id => id === second).length, 1);
+  await ui.restart();
+  calls.length = 0;
+  await ui.db('imports.skip', {job: scan.id});
+  const last = await scanArtists(ui);
+  assert.equal(last.skipped, 1);
+  assert.equal(last.found, 2);
+  assert.deepEqual(calls, []);
+});
+
+test('An unread playlist delays additions but the complete artist scan survives a restart', async t => {
+  const ui = await fixture(t);
+  await ui.db('refresh.begin', {mode: 'list', playlists: [{id: 'PLone', title: "Alfredo's __I__"}]});
+  const calls = [];
+  ui.post = async (endpoint, {browseId}) => {
+    calls.push(browseId || endpoint);
+    if (browseId === first) return profile(first, 'Artist', ['MPRE_one']);
+    if (browseId === 'MPRE_one') return album([track(1, first, 'Artist')]);
+    throw Error('Unexpected request.');
+  };
+  const last = await scanArtists(ui, first);
+  assert.equal((await addFromCatalog(ui, last.id)).remaining, 1);
+  await ui.restart();
+  const status = await ui.db('imports.status');
+  assert.equal(status.scan, null);
+  assert.equal(status.last.id, last.id);
+  assert.equal(status.pending, null);
+  assert.deepEqual(calls, [first, 'MPRE_one']);
+});
+
+test('Canceling an automatic wait preserves the specific failed release and the successful ones', async t => {
+  const ui = await fixture(t);
+  const pages = [];
+  ui.post = async (_, {browseId}) => {
+    pages.push(browseId);
+    if (browseId === first) return profile(first, 'Artist', ['MPRE_bad', 'MPRE_good']);
+    if (browseId === 'MPRE_bad') throw Object.assign(Error('Timeout'), {httpStatus: 503});
+    return album([track(1, first, 'Artist')]);
+  };
+  ui.delay = async () => { throw Object.assign(Error('Canceled.'), {canceled: true}); };
+  await assert.rejects(scanArtists(ui, first), /Canceled/);
+  assert.deepEqual(pages, [first, 'MPRE_bad', 'MPRE_good']);
+  await ui.restart();
+  const {scan} = await ui.db('imports.status');
+  const [issue] = await ui.db('imports.issues', {job: scan.id});
+  assert.deepEqual(scan.firstFailure, {stage: 'release', reason: 'temporary', httpStatus: 503});
+  assert.equal(scan.found, 1);
+  assert.equal(issue.reason, 'temporary');
+  assert.equal(issue.failures, 1);
+  assert.ok(issue.due > 0);
+  ui.post = async (_, {browseId}) => {
+    pages.push(browseId);
+    return album([track(2, first, 'Artist')]);
+  };
+  const saved = await scanArtists(ui);
+  assert.equal(saved.recovered, 1);
+  assert.equal(saved.found, 2);
+  assert.deepEqual(pages, [first, 'MPRE_bad', 'MPRE_good', 'MPRE_bad']);
+});
+
+test('A namesake without a profile address cannot turn another artist into the only match', async t => {
+  const ui = await fixture(t);
+  const {warnings} = recordDiagnostics(ui);
+  let repaired = false;
+  const reads = [];
+  ui.post = async (endpoint, {browseId}) => {
+    reads.push(browseId || endpoint);
+    if (endpoint === 'search') return {contents: {musicShelfRenderer: {contents: [
+      card('Duo', first), repaired ? card('Duo', second) :
+        {musicTwoRowItemRenderer: {title: {simpleText: 'Duo'}}}
+    ]}}};
+    if (browseId === first || browseId === second) return profile(browseId, 'Duo', ['MPRE_shared']);
+    if (browseId === 'MPRE_shared') return album([track(1, first, 'Duo')], first, 'Duo');
+    throw Error('Unexpected request.');
+  };
+  const previous = await scanArtists(ui, first);
+  reads.length = 0;
+  assert.equal(await scanArtists(ui, 'Duo', previous.id), null);
+  assert.equal(warnings[0].message, 'Add Songs could not finish looking up a requested artist.');
+  assert.equal(reads.includes('MPRE_shared'), false);
+  await ui.restart();
+  const {scan, last} = await ui.db('imports.status');
+  assert.equal(last.id, previous.id);
+  assert.equal(scan.unfinished, 1);
+  assert.equal(scan.found, 0);
+  repaired = true;
+  assert.equal(await scanArtists(ui), null);
+  assert.equal((await ui.db('imports.status')).scan.undecided, 2);
+  assert.equal(reads.includes('MPRE_shared'), false);
+});
+
+test('A service error in artist search keeps the previous scan until Music returns a real result', async t => {
+  const ui = await fixture(t);
+  const {warnings} = recordDiagnostics(ui);
+  let repaired = false;
+  ui.post = async (endpoint, {browseId}) => {
+    if (endpoint === 'search') return {contents: repaired ? {musicShelfRenderer: {contents: []}} :
+      {messageRenderer: {text: {simpleText: 'Service unavailable.'}}}};
+    if (browseId === first) return profile(first, 'Artist', ['MPRE_previous']);
+    if (browseId === 'MPRE_previous') return album([track(1, first, 'Artist')]);
+    throw Error('Unexpected request.');
+  };
+  const previous = await scanArtists(ui, first);
+  assert.equal(await scanArtists(ui, 'Duo', previous.id), null);
+  assert.equal(warnings[0].message, 'Add Songs could not finish looking up a requested artist.');
+  await ui.restart();
+  const {scan, last} = await ui.db('imports.status');
+  assert.equal(last.id, previous.id);
+  assert.equal(scan.unfinished, 1);
+  assert.equal(scan.skipped, 0);
+  repaired = true;
+  const completed = await scanArtists(ui);
+  assert.equal(completed.id, scan.id);
+  assert.equal(completed.skipped, 1);
+  assert.equal(completed.found, 0);
+  assert.equal(warnings.at(-1).message, 'YouTube Music found no exact match for a requested artist name.');
+});
+
+test('An album title without its address leaves the catalog unfinished and the other releases saved', async t => {
+  const ui = await fixture(t);
+  const {warnings} = recordDiagnostics(ui);
+  const reads = [];
+  let repaired = false;
+  ui.post = async (endpoint, {browseId}) => {
+    reads.push(browseId || endpoint);
+    if (browseId === first) return profile(first, 'Artist', ['MPRE_previous']);
+    if (browseId === 'MPRE_previous') return album([track(1, first, 'Artist')]);
+    if (browseId === second) {
+      const page = profile(second, 'Duo', ['MPRE_good']);
+      page.contents.musicCarouselShelfRenderer.contents.unshift(repaired ? card('Another album', 'MPRE_missing') :
+        {musicTwoRowItemRenderer: {title: {simpleText: 'Another album'}}});
+      return page;
+    }
+    if (browseId === 'MPRE_good') return album([track(2, second, 'Duo')], second, 'Duo');
+    if (browseId === 'MPRE_missing') return album([track(3, second, 'Duo')], second, 'Duo');
+    throw Error('Unexpected request.');
+  };
+  const previous = await scanArtists(ui, first);
+  assert.equal(await scanArtists(ui, second, previous.id), null);
+  assert.equal(warnings[0].message, 'Add Songs could not read the list of releases for an artist.');
+  await ui.restart();
+  const {scan, last} = await ui.db('imports.status');
+  assert.equal(last.id, previous.id);
+  assert.equal(scan.unfinished, 1);
+  assert.equal(scan.releasesRead, 1);
+  assert.equal(scan.found, 1);
+  assert.equal(reads.filter(id => id === 'MPRE_good').length, 1);
+  repaired = true;
+  reads.length = 0;
+  const completed = await scanArtists(ui);
+  assert.deepEqual(reads, [second, 'MPRE_missing']);
+  assert.equal(completed.releasesRead, 2);
+  assert.equal(completed.found, 2);
+  assert.equal(completed.recovered, 1);
+});
+
+test('A damaged second search page cannot make the first namesake the only match', async t => {
+  const ui = await fixture(t);
+  recordDiagnostics(ui);
+  const next = {continuationItemRenderer:{continuationEndpoint:{continuationCommand:{token:'page2'}}}};
+  let broken = true;
+  ui.post = async (endpoint, body) => {
+    if (endpoint !== 'search') return profile(body.browseId, 'Duo', []);
+    if (!body.continuation) return {contents:{musicShelfRenderer:{contents:[card('Duo', first), next]}}};
+    return {continuationContents:{musicShelfContinuation:{contents:[broken ?
+      {messageRenderer:{text:{simpleText:'Service unavailable.'}}} : card('Duo', second)]}}};
+  };
+  assert.equal(await scanArtists(ui, 'Duo'), null);
+  assert.equal((await ui.db('imports.status')).scan.unfinished, 1);
+  await ui.restart();
+  broken = false;
+  assert.equal(await scanArtists(ui), null);
+  assert.equal((await ui.db('imports.status')).scan.undecided, 2);
+});
+
+test('A release shelf can continue without a separate link to the full catalog', async t => {
+  const ui = await fixture(t);
+  recordDiagnostics(ui);
+  const next = {continuationItemRenderer:{continuationEndpoint:{continuationCommand:{token:'page2'}}}};
+  ui.post = async (_, body) => {
+    if (body.browseId === first) {
+      const result = profile(first, 'Duo', ['MPRE_first']);
+      result.contents.musicCarouselShelfRenderer.contents.push(next);
+      return result;
+    }
+    if (body.continuation === 'page2') return {continuationContents:{musicShelfContinuation:{
+      contents:[card('Album', 'MPRE_second')]}}};
+    return album([track(body.browseId === 'MPRE_first' ? 1 : 2, first, 'Duo')], first, 'Duo');
+  };
+  const saved = await scanArtists(ui, first);
+  assert.equal(saved.found, 2);
 });

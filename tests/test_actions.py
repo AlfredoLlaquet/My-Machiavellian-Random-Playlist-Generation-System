@@ -46,6 +46,16 @@ class Actions(unittest.TestCase):
         self.db.close()
         self.db = Database(self.home.name, "test-actions")
 
+    def test_old_dashboard_cannot_discard_a_new_selection(self):
+        self.db.append(FIRST["id"], [song(1)])
+        saved = self.action("sampleStart", title="Listening", ids=[video(1)])
+        self.reopen()
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.action("discardSample", key="old-selection")
+        self.assertEqual(self.action("sample"), saved)
+        self.action("discardSample", key=saved["key"])
+        self.assertIsNone(self.action("sample"))
+
     def refresh(self, playlist, rows):
         self.db.call("refresh.begin", dict(mode="selected", playlists=[playlist]))
         self.db.call("refresh.playlist", {**playlist, "rows": rows})

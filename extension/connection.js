@@ -1,80 +1,313 @@
-// A single connection owns the selected account's database for the life of this tab.
-export function connectDatabase(port, account, lost) {
-  let sequence = 0, closed = false;
+// An HTTP success can carry an error notice or a failed individual edit.
+// Never infer success from the outer status alone when details disagree.
+export function hasErrorAlert(alerts) {
+  if (!alerts || typeof alerts !== 'object') return false;
+  return alerts.alertRenderer?.type === 'ERROR' || alerts.alertWithButtonRenderer?.type === 'ERROR' ||
+    Object.values(alerts).some(hasErrorAlert);
+}
+
+export function editProblem(reply) {
+  const failed = item => !item || typeof item !== 'object' || Array.isArray(item) ||
+    item.error || hasErrorAlert(item.alerts) || (item.status !== undefined && item.status !== 'STATUS_SUCCEEDED');
+  if (failed(reply) || reply.responseContext?.mainAppWebResponseContext?.loggedOut) return true;
+  const results = reply.playlistEditResults;
+  if (results === undefined) return false;
+  return !Array.isArray(results) || results.some(item => failed(item) ||
+    (item.playlistEditVideoAddedResultData && failed(item.playlistEditVideoAddedResultData)) ||
+    (item.playlistEditVideoRemovedResultData && failed(item.playlistEditVideoRemovedResultData)));
+}
+
+// Only these queries can be repeated after the helper loses contact. Several
+// other operations that look like reads also advance queues or record choices.
+const repeatable = new Set([
+  'collection.status', 'collection.search', 'diagnostics.load', 'albums.progress',
+  'imports.status', 'imports.inputs', 'imports.issues', 'imports.tracks', 'imports.choices',
+  'actions.memo', 'actions.likeStatus'
+]);
+
+export function connectDatabase(port, account, lost, reopen, notify) {
+  const version = globalThis.browser?.runtime?.getManifest?.().version ?? '3.0.2';
+  let sequence = 0, closed = false, opening, expected, reconnected = false;
   const waiting = new Map();
-  port.onMessage.addListener(reply => {
-    const task = waiting.get(reply.id);
-    if (!task) return;
-    waiting.delete(reply.id);
-    if (reply.ok) task.resolve(reply.result);
-    else task.reject(Object.assign(new Error(reply.error || 'The helper could not complete the request.'),
-      {nativeOperation: task.op, diagnostic: reply.diagnostic}));
-  });
-  port.onDisconnect.addListener(() => {
+
+  function stop(error) {
+    if (closed) return;
     closed = true;
-    const error = Object.assign(new Error('Firefox lost contact with the MMRPGS helper. ' +
-      'Check that you installed the helper for this login, then reconnect. ' + (port.error?.message || '')), {fatal: true});
     for (const {reject} of waiting.values()) reject(error);
     waiting.clear();
     lost(error);
-  });
-  return function db(op, data = {}) {
+  }
+  function listen(channel) {
+    channel.onMessage.addListener(reply => {
+      if (channel !== port) return;
+      const task = waiting.get(reply.id);
+      if (!task) return;
+      if (reply.part !== undefined || reply.parts !== undefined || task.fragments) {
+        const fragments = task.fragments ??= [];
+        task.parts ??= reply.parts;
+        if (reply.ok && Number.isSafeInteger(reply.parts) && reply.parts > 0 &&
+            reply.parts === task.parts && reply.part === fragments.length && typeof reply.text === 'string') {
+          fragments.push(reply.text);
+          if (fragments.length < task.parts) return;
+          try {
+            const result = JSON.parse(fragments.join(''));
+            waiting.delete(reply.id);
+            task.resolve(result);
+            return;
+          } catch { /* Treat a damaged reply like a lost connection. */ }
+        }
+        stop(Object.assign(new Error('Firefox received an incomplete reply from the helper. ' +
+          'Choose Reconnect to check your saved progress.'), {nativeOperation:task.op, fatal:true}));
+        return;
+      }
+      waiting.delete(reply.id);
+      if (reply.ok) task.resolve(reply.result);
+      else task.reject(Object.assign(new Error(reply.error || 'The helper could not complete the request.'),
+        {nativeOperation:task.op, diagnostic:reply.diagnostic, fatal:true}));
+    });
+    channel.onDisconnect.addListener(() => {
+      if (closed || channel !== port) return;
+      const pending = [...waiting.values()];
+      // No outstanding query can also mean a Music edit is in flight.
+      // Let the dashboard stop and inspect the saved job in that case.
+      if (reopen && !reconnected && pending.length && pending.every(task =>
+        repeatable.has(task.op) && (expected || task.op === 'collection.status'))) {
+        waiting.clear();
+        reconnected = true;
+        opening = recover(pending);
+        return;
+      }
+      stop(Object.assign(new Error('Firefox lost contact with the MMRPGS helper. ' +
+        'Check that you installed the helper for this login. Close any other dashboard for this account, ' +
+        'then choose Reconnect to check your saved progress.'), {fatal:true}));
+    });
+  }
+  listen(port);
+
+  async function recover(pending) {
+    try {
+      port = reopen();
+      listen(port);
+      await checkVersion();
+      const status = await request('collection.status');
+      if (!status?.path || (expected && (expected.path !== status.path || expected.job !== status.refresh?.job)))
+        throw new Error('The saved collection or refresh changed. Choose Reconnect to review the saved work.');
+      for (const task of pending)
+        task.resolve(task.op === 'collection.status' ? status : request(task.op, task.data));
+      try { notify?.('MMRPGS reconnected to the helper and checked the saved collection.'); }
+      catch { /* The original read is independent of diagnostic reporting. */ }
+    } catch (error) {
+      error.fatal = true;
+      for (const task of pending) task.reject(error);
+      stop(error);
+      port.disconnect?.();
+    }
+  }
+
+  function request(op, data = {}) {
     return new Promise((resolve, reject) => {
-      if (closed) throw new Error('Reconnect to the local collection first.');
+      if (closed) throw Object.assign(new Error('Reconnect to the local collection first.'), {fatal:true});
       const id = ++sequence;
-      waiting.set(id, {resolve, reject, op});
-      try { port.postMessage({id, account, op, data}); }
+      waiting.set(id, {resolve, reject, op, data:repeatable.has(op) ? data : undefined});
+      try { port.postMessage({id, version, account, op, data}); }
       catch (error) {
         waiting.delete(id);
-        reject(error);
+        reject(Object.assign(error, {nativeOperation:op, fatal:true}));
       }
     });
+  }
+  async function checkVersion() {
+    try {
+      const result = await request('helper.version');
+      if (result?.version === version) return;
+    } catch (error) {
+      // A 3.0.1 helper does not know this request. A disk or connection
+      // failure, on the other hand, needs its own explanation.
+      if (!error.message.includes('does not recognize this operation') &&
+          !error.message.includes('from the same MMRPGS download')) throw error;
+    }
+    throw Object.assign(new Error('Close the dashboard and run python3.11 native/install.py in the extracted MMRPGS-' +
+      version + ' folder. Then open MMRPGS again.'), {fatal:true});
+  }
+  return async function db(op, data) {
+    const connection = opening ??= checkVersion();
+    await connection;
+    if (connection !== opening) await opening;
+    const result = await request(op, data);
+    if (result?.path && Object.hasOwn(result, 'refresh'))
+      expected = {path:result.path, job:result.refresh?.job};
+    return result;
   };
 }
 
-export async function connectMusic(tabId, checkpoint, delay, observe) {
-  if (!Number.isSafeInteger(tabId) || tabId <= 0 ||
-      !(await browser.tabs.get(tabId)).url?.startsWith('https://music.youtube.com/'))
-    throw new Error('Open MMRPGS from the toolbar in a signed-in YouTube Music tab.');
-  await browser.tabs.executeScript(tabId, {file: '/music.js'});
+const outageSeconds = [5, 15, 30, 60, 120, 240];
+const refused = new Set([400, 401, 403, 404, 410, 413, 429]);
+const maximumAutomaticWait = 15 * 60 * 1000;
+
+// The dashboard owns this schedule. Every worker shares it. A delay belongs
+// to the service, never to an edit that might already have succeeded.
+export async function connectMusic(tabId, checkpoint, delay, observe, notify, clock = {}) {
+  const now = clock.now ?? Date.now;
+  const random = clock.random ?? Math.random;
+  const online = () => globalThis.navigator?.onLine !== false;
+  const vary = seconds => Math.ceil(seconds * (1000 + random() * 100));
+  try {
+    if (!Number.isSafeInteger(tabId) || tabId <= 0 ||
+        !(await browser.tabs.get(tabId)).url?.startsWith('https://music.youtube.com/'))
+      throw new Error('The original Music tab is unavailable.');
+    await browser.tabs.executeScript(tabId, {file:'/music.js'});
+  } catch {
+    throw new Error('Open MMRPGS from the toolbar in the original signed-in YouTube Music tab.');
+  }
   async function send(message) {
     let reply;
     try {
-      reply = await browser.tabs.sendMessage(tabId, message, {frameId: 0});
-    } catch {
-      throw Object.assign(new Error('The Music tab closed or reloaded. Reconnect before resuming.'), {fatal:true});
-    }
-    if (!reply) throw Object.assign(new Error('Reload the Music tab, then reconnect.'), {fatal:true});
+      reply = await browser.tabs.sendMessage(tabId, message, {frameId:0});
+    } catch { /* A closed or reloaded tab may have received the request. */ }
+    if (!reply) throw Object.assign(new Error('The Music tab closed or reloaded. Open YouTube Music in the original account and reopen MMRPGS from that tab.'), {fatal:true});
     if (reply.ok) return reply;
-    throw Object.assign(new Error(reply.error), {httpStatus:reply.httpStatus, fatal:reply.fatal,
-      unsent:reply.unsent, metadata:reply.metadata});
+    const status = reply.httpStatus;
+    const error = new Error(status === 401 ?
+      'Sign in to YouTube Music with the original account and reopen MMRPGS.' : reply.error);
+    if (reply.metadata?.timeout) error.name = 'TimeoutError';
+    else if (reply.metadata?.network) error.name = 'NetworkError';
+    throw Object.assign(error, {httpStatus:status, fatal:reply.fatal || status === 401,
+      definite:refused.has(status), unsent:reply.unsent, metadata:reply.metadata});
   }
   const {account} = (await send({type:'connect'})).result;
   if (!/^[a-f0-9]{64}$/.test(account)) throw new Error('Select an identifiable Music account first.');
+
+  let nextRequest = 0, outageWait = false, probe, waits = 0, stopped, active = 0;
+  const reads = new Set();
+  function warn(message, ms, reason, display) {
+    try { notify?.(message, {'Wait in seconds':Math.ceil(ms / 1000)}, reason, undefined, display); }
+    catch { /* A failed report must never change the outcome of an edit. */ }
+  }
+  function announce(ms, reason, write) {
+    const seconds = Math.ceil(ms / 1000);
+    const display = write ? 'YouTube Music did not confirm the edit. MMRPGS will not repeat it automatically.' :
+      ms > maximumAutomaticWait ? 'YouTube Music requested a wait of ' + Math.ceil(ms / 60000) + ' minutes.' :
+      'Waiting for YouTube Music. MMRPGS will try again in ' + seconds +
+      (seconds === 1 ? ' second.' : ' seconds.') + ' You can pause or cancel while you wait.';
+    warn('MMRPGS delayed Music requests after a service interruption.', ms, reason, display);
+  }
+  function postpone(reason, outage, write = false, retries = 0) {
+    // A second reply from the same burst may lengthen the wait, but must
+    // not use up a second recovery attempt.
+    const requested = reason?.metadata?.retryAfterMs || 0;
+    if (nextRequest && (!outage || outageWait)) {
+      if (requested && now() + requested > nextRequest) {
+        nextRequest = now() + requested;
+        announce(requested, reason, write);
+      }
+      return;
+    }
+    if (outage && waits >= outageSeconds.length) {
+      stopped = 'YouTube Music is still unavailable. MMRPGS kept your saved progress. Resume the interrupted operation when Music is available again.';
+      nextRequest = Math.max(nextRequest, now() + requested);
+      return;
+    }
+    outageWait = outage;
+    const ms = Math.max(nextRequest - now(), requested, vary(outage ? outageSeconds[waits++] : retries + 1));
+    nextRequest = now() + ms;
+    announce(ms, reason, write);
+  }
+
+  // While service is uncertain, let one pending read go first. If the
+  // only work left is a new edit, it still has to wait for permission.
+  async function takeTurn(write) {
+    for (;;) {
+      await checkpoint();
+      if (stopped) throw Object.assign(new Error(stopped), {fatal:true});
+      if (probe) { await probe; continue; }
+      if (!nextRequest && !online()) postpone(null, true);
+      if (stopped) throw Object.assign(new Error(stopped), {fatal:true});
+      if (!nextRequest) return;
+      if (write && reads.size) { await Promise.race(reads); continue; }
+      let finish;
+      probe = new Promise(resolve => {finish = resolve;});
+      const release = () => {probe = null; finish();};
+      try {
+        while (nextRequest) {
+          const deadline = nextRequest;
+          const ms = deadline - now();
+          if (ms > maximumAutomaticWait) {
+            throw Object.assign(new Error('YouTube Music requested a long wait. Resume the interrupted operation in ' +
+              Math.ceil(ms / 60000) + ' minutes.'), {fatal:true});
+          }
+          if (ms > 0) await delay(ms);
+          await checkpoint();
+          if (deadline !== nextRequest) continue;
+          nextRequest = 0;
+          if (!online()) postpone(null, true);
+          if (stopped) throw Object.assign(new Error(stopped), {fatal:true});
+        }
+        return release;
+      } catch (error) {
+        release();
+        throw error;
+      }
+    }
+  }
+
   async function post(endpoint, body, options = {}) {
     const write = !!options.write;
-    // Only read operations can be retried without consulting the operation's saved state.
-    for (let attempt = 0; ; attempt++) {
-      await checkpoint();
-      let reply;
-      const started = Date.now();
-      try {
-        reply = await send({type:'music', account, endpoint, body, write, continuation:options.continuation});
-      } catch (error) {
-        observe?.(endpoint, body, options, attempt, Date.now() - started, null, error);
-        if (error.httpStatus === 401 || error.httpStatus === 403) error.fatal = true;
-        if (write || error.fatal || attempt >= 2 ||
-            (error.httpStatus && ![408,429,500,502,503,504].includes(error.httpStatus))) throw error;
-        await delay((attempt + 1) * (error.httpStatus === 429 ? 5000 : 1000));
-        continue;
+    if (!write && !['browse', 'search', 'player'].includes(endpoint))
+      throw Object.assign(new Error('MMRPGS refused to send an edit as a read.'), {fatal:true, unsent:true});
+    let finishRead;
+    const read = !write && new Promise(resolve => {finishRead = resolve;});
+    if (read) reads.add(read);
+    active++;
+    try {
+      let retries = 0;
+      for (let attempt = 0; ; attempt++) {
+        let release;
+        try { release = await takeTurn(write); }
+        catch (error) { throw Object.assign(error, {unsent:true}); }
+        const started = now();
+        let reply, error;
+        try {
+          reply = await send({type:'music', account, endpoint, body, write, continuation:options.continuation});
+        } catch (reason) { error = reason; }
+        try {
+          try { observe?.(endpoint, body, options, attempt, now() - started, reply, error); }
+          catch { /* Observing a reply must never repeat an edit. */ }
+          if (!error) {
+            if (!nextRequest) waits = 0;
+            return reply.result;
+          }
+          if (error.fatal || error.canceled) {
+            if (error.fatal) stopped = error.message;
+            throw error;
+          }
+          const status = error.httpStatus;
+          const outage = status === 429 || !online() || error.metadata?.network;
+          const shared = outage || error.metadata?.retryAfterMs || [502, 503, 504].includes(status);
+          if (shared) postpone(error, outage, write, retries);
+          if (stopped) throw Object.assign(error, {message:stopped, fatal:true});
+          if (write) throw error;
+          if (outage) continue;
+          if (options.managedRetry || retries >= 2 ||
+              (status && ![408, 500, 502, 503, 504].includes(status))) throw error;
+          retries++;
+          if (!shared) {
+            const ms = vary(retries);
+            warn('YouTube Music did not return this page. MMRPGS will try the same read again shortly.', ms, error);
+            await delay(ms);
+          }
+        } finally { release?.(); }
       }
-      observe?.(endpoint, body, options, attempt, Date.now() - started, reply, null);
-      return reply.result;
+    } finally {
+      if (read) { reads.delete(read); finishRead(); }
+      active--;
+      if (!active && (stopped || !nextRequest)) { stopped = null; waits = 0; }
     }
   }
   return {user:account, post, like:async videoId => {
     const response = await post('like/like', {target:{videoId}}, {write:true});
-    if (!response || (response.status && response.status !== 'STATUS_SUCCEEDED'))
+    if (response?.status === 'STATUS_FAILED' && !hasErrorAlert(response.alerts))
       throw Object.assign(new Error('YouTube Music rejected this Like.'), {definite:true});
+    if (editProblem(response))
+      throw new Error('YouTube Music did not confirm the Like.');
   }};
 }

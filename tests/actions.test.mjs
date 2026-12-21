@@ -20,6 +20,62 @@ const song = (n, fields = {}) => ({
 const options = { title: 'A new private mix', count: 125, percent: 100, checkPlayback: false };
 const succeeded = { status: 'STATUS_SUCCEEDED' };
 
+test('a playlist ID alongside a creation failure cannot authorize more additions', async t => {
+  const ui = await setup(t, Array.from({length:51}, (_,i) => song(i)));
+  const calls = [];
+  ui.post = endpoint => {
+    calls.push(endpoint);
+    return {playlistId:'PL_new', status:'STATUS_FAILED'};
+  };
+  await assert.rejects(createListeningPlaylist(ui, {...options, count:51}), /confirm creation/);
+  const original = await ui.db('actions.sample');
+  const backup = await ui.db('collection.backup');
+  for (let i=0; i<2; i++) {
+    const {key, sequence} = await ui.db('actions.sample');
+    await ui.db('collection.restore', backup);
+    await assert.rejects(ui.db('actions.sampleAdvance', {key, sequence, refused:true}), /changed/);
+  }
+  await ui.restart();
+  const restored = await ui.db('actions.sample');
+  assert.deepEqual(restored.ids, original.ids);
+  assert.equal(restored.destination, null);
+  assert.ok(!restored.creationReady);
+  assert.deepEqual(calls, ['playlist/create']);
+});
+
+test('a negative subscription update overrides a conflicting success label', async t => {
+  const ui = await setup(t, [song(1)]);
+  ui.post = endpoint => endpoint === 'browse' ?
+    {header:{subscribeButtonRenderer:{channelId:channel,subscribed:false}}} :
+    {...succeeded, actions:[{updateSubscribeButtonAction:{channelId:channel,subscribed:false}}]};
+  const result = await subscribeArtists(ui, (await listArtists(ui, 1)).artists);
+  assert.equal(result.subscribed, 0);
+  await ui.restart();
+  assert.deepEqual((await ui.db('actions.pendingSubscriptions')).map(item => item.channel), [channel]);
+});
+
+test('a different channel cannot confirm the requested subscription', async t => {
+  const ui = await setup(t, [song(1)]);
+  ui.post = endpoint => endpoint === 'browse' ?
+    {header:{subscribeButtonRenderer:{channelId:channel,subscribed:false}}} :
+    {...succeeded, actions:[{updateSubscribeButtonAction:{channelId:other.id,subscribed:true}}]};
+  const result = await subscribeArtists(ui, (await listArtists(ui, 1)).artists);
+  assert.equal(result.subscribed, 0);
+  await ui.restart();
+  assert.deepEqual((await ui.db('actions.pendingSubscriptions')).map(item => item.channel), [channel]);
+});
+
+test('an error alert with a button keeps a deletion unconfirmed despite a success label', async t => {
+  const ui = await setup(t, [song(1)], [song(1)]);
+  await ui.db('actions.duplicatesStart');
+  ui.post = () => ({...succeeded, alerts:[{alertWithButtonRenderer:{type:'ERROR'}}]});
+  const result = await removeDuplicates(ui);
+  assert.equal(result.removed, 0);
+  await ui.restart();
+  assert.equal((await ui.db('actions.duplicates')).pendingCount, 1);
+  assert.equal((await ui.db('collection.status')).entries, 2);
+});
+
 async function setup(t, songs, extras = []) {
   const ui = await nativeFixture(t);
   await ui.db('refresh.begin', { mode: 'all', playlists: [first, second] });
@@ -231,9 +287,9 @@ test('unconfirmed removals cannot trigger implicit reads or blind retries', asyn
   const calls = [];
   ui.post = endpoint => { calls.push(endpoint); throw Error('Lost connection.'); };
   await ui.db('actions.duplicatesStart');
-  await assert.rejects(removeDuplicates(ui), /Lost connection/);
+  assert.equal((await removeDuplicates(ui)).pendingCount, 1);
   await ui.restart();
-  await assert.rejects(removeDuplicates(ui), /manual check/);
+  assert.equal((await removeDuplicates(ui)).pendingCount, 1);
   assert.deepEqual(calls, ['browse/edit_playlist']);
   const status = await ui.db('actions.duplicates');
   assert.equal(status.pending.playlist, second.id);
@@ -248,16 +304,17 @@ test('unconfirmed removals cannot trigger implicit reads or blind retries', asyn
   assert.deepEqual(calls, ['browse/edit_playlist']);
   assert.equal(ui.counts['Extra entries removed'], 0);
   assert.deepEqual(ui.warnings.map(issue => issue.message), [
+    'Music did not confirm a removal. Delete Duplicates saved the entries for a manual check.',
     'Delete Duplicates could not confirm every removal after checking the playlist.'
   ]);
 });
 
-test('a successful Like updates every copy, while a failed dispatch remains resumable', async t => {
+test('a successful Like updates every copy, while a request that was never sent remains resumable', async t => {
   const ui = await setup(t, [song(1), song(2, { rating: 'dislike' }), song(3), song(4, { rating: 'unknown' })], [song(1)]);
   const sent = [];
   let attempts = 0;
   ui.like = id => {
-    if (++attempts === 2) throw Error('Disconnected.');
+    if (++attempts === 2) throw Object.assign(Error('Disconnected.'), {unsent: true});
     sent.push(id);
   };
   await assert.rejects(likeSongs(ui, true), /Disconnected/);

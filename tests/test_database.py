@@ -1,7 +1,8 @@
 """Offline collection, recovery and installed native messaging checks."""
 
-import io
+from contextlib import closing
 from datetime import datetime
+import io
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,8 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
+import zipfile
 
 
 NATIVE = Path(__file__).resolve().parents[1] / "native"
@@ -37,6 +40,45 @@ def track(number, **overrides):
 
 @unittest.skipUnless(os.environ.get("MMRPGS_SCALE_TEST") == "1", "Set MMRPGS_SCALE_TEST=1 for the large collection.")
 class Scale(unittest.TestCase):
+    def reopen_near_completion(self, database, directory, last):
+        plan = database.status()["refresh"]
+        database.call("refresh.failed", {"job": plan["job"], "id": last["id"], "reason": "temporary"})
+        database.close()
+        started = time.monotonic()
+        database = Database(directory, "synthetic")
+        statements = intervals = 0
+
+        def trace(_statement):
+            nonlocal statements
+            statements += 1
+
+        def every_hundred_steps():
+            nonlocal intervals
+            intervals += 1
+            return 0
+
+        database.db.set_trace_callback(trace)
+        database.db.set_progress_handler(every_hundred_steps, 100)
+        try:
+            status = database.call("collection.status")
+            resumed = database.call("refresh.resume", {"job": status["refresh"]["job"]})
+            reply = encode({"id": 1, "ok": True, "result": resumed})
+            elapsed = time.monotonic() - started
+            self.assertEqual([p["id"] for p in resumed["refresh"]["remaining"]], [last["id"]])
+            self.assertLess(len(reply), 250_000)
+            # A walk through the 1.53 million songs would exceed this bound
+            # even if each song required only one SQLite instruction.
+            self.assertLess(intervals, 2_000)
+            print(f"Reopened after 340 playlists and resumed the last one in {elapsed:.3f} seconds. "
+                  f"Status and resume used {statements} SQL statements and fewer than {(intervals+1)*100:,} "
+                  f"SQLite instructions. The resume reply occupied {len(reply):,} bytes.", flush=True)
+        except BaseException:
+            database.close()
+            raise
+        database.db.set_progress_handler(None, 0)
+        database.db.set_trace_callback(None)
+        return database
+
     def test_large_collection(self):
         # Keep this test on a disk with ample space, even if /tmp is in memory.
         with tempfile.TemporaryDirectory(dir=".") as directory:
@@ -44,24 +86,42 @@ class Scale(unittest.TestCase):
             db = Database(directory, "synthetic")
             try:
                 playlists = [playlist(i) for i in range(1, 342)]
-                db.call("refresh.begin", {"mode": "all", "playlists": playlists})
+                db.call("refresh.begin", {"mode": "all", "playlists": playlists, "includeAlbums": True})
                 for i, record in enumerate(playlists):
+                    if i == len(playlists) - 1:
+                        db = self.reopen_near_completion(db, directory, record)
                     rows = [track(n) for n in range(i * 4500, (i + 1) * 4500)]
-                    db.call("refresh.playlist", {**record, "rows": rows})
+                    result = db.call("refresh.playlist", {**record, "rows": rows})
+                    if (i + 1) % 25 == 0:
+                        print(f"Saved {i + 1} of {len(playlists)} playlists.", flush=True)
+                self.assertEqual(result["recovered"], 1)
+                job = db.status()["refresh"]["job"]
+                queue = db.call("albums.start", {"job": job, "now": 1})
                 status = db.call("refresh.finish")
                 for key in ("songs", "entries", "eligible"):
                     self.assertEqual(status[key], 1_534_500)
                 self.assertEqual(status["unresolved"], 153_450)
                 print(f"\nSaved {status['songs']:,} distinct synthetic tracks in {len(playlists)} playlists "
-                      f"in {time.monotonic() - started:.2f} seconds.")
+                      f"in {time.monotonic() - started:.2f} seconds.", flush=True)
                 started = time.monotonic()
-                while pending := db.call("albums.pending", {"limit": 500}):
-                    for album in pending:
-                        album["artist"] = track(int(album["id"][4:]))["artists"][0]
-                    db.call("albums.save", {"albums": pending})
+                self.assertEqual(queue["remaining"], status["albums"])
+                maximum = 0
+                # Exercise the same three responses per transaction and
+                # indexed, 24-item lookahead as the Firefox dashboard.
+                while queue["batch"]:
+                    results = [{**item, "outcome": "saved", "artist": track(int(item["id"][4:]))["artists"][0]}
+                               for item in queue["batch"][:3]]
+                    queue = db.call("albums.record", {"session": queue["session"], "now": 1, "results": results})
+                    if queue["saved"] % 25000 < 3 or not queue["remaining"]:
+                        maximum = max(maximum, len(encode({"id": 1, "ok": True, "result": queue})))
+                        print(f"Resolved {queue['saved']:,} of {status['albums']:,} albums.", flush=True)
+                self.assertEqual(queue["saved"], status["albums"])
+                self.assertEqual(queue["attempts"], status["albums"])
+                self.assertLess(maximum, 8192)
+                print(f"The largest sampled album reply occupied {maximum:,} bytes.", flush=True)
                 self.assertEqual(db.status()["unresolved"], 0)
                 print(f"Saved {status['albums']:,} album credits in {time.monotonic() - started:.2f} seconds. "
-                      f"Database size {db.path.stat().st_size:,} bytes.")
+                      f"Database size {db.path.stat().st_size:,} bytes.", flush=True)
                 db.close()
                 db = Database(directory, "synthetic")
                 for size, limit in ((2000, 20), (2000, 20), (5000, 100)):
@@ -70,7 +130,7 @@ class Scale(unittest.TestCase):
                     self.assertEqual(len(set(result["ids"])), size)
                     self.assertFalse(result["relaxed"])
                     self.assertLessEqual(result["highest"], result["limit"])
-                    print(f"Local selection of {size:,} songs took {time.monotonic() - started:.3f} seconds.")
+                    print(f"Local selection of {size:,} songs took {time.monotonic() - started:.3f} seconds.", flush=True)
                 started = time.monotonic()
                 result = db.call("actions.list", {"minimum": 15})
                 self.assertEqual(result["count"], 10000)
@@ -388,6 +448,134 @@ class SavedCollection(unittest.TestCase):
             self.call("collection.restore", backup)
         self.assertEqual(self.db.status()["songs"], 2)
 
+    def test_intervening_edits_need_a_fresh_read_and_do_not_confirm_a_pending_edit(self):
+        self.begin(1, 2)
+        self.save(1, track(1))
+        self.save(2, track(2))
+        self.call("refresh.finish")
+        plan = self.begin(1)["refresh"]
+        stale = plan["remaining"][0]
+        before = self.db.playlist("PL_1")
+        self.db.append("PL_1", [track(3)])
+        self.db.like(track(1)["id"])
+        self.assertEqual(self.db.playlist("PL_1")["revision"], before["revision"])
+        self.assertGreater(self.db.playlist("PL_1")["change"], before["change"])
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.save(1, track(1))
+        self.assertTrue(self.db.contains(track(3)["id"]))
+        self.call("refresh.resume", {"job": plan["job"]})
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.call("refresh.playlist", {**stale, "job": plan["job"], "rows": [track(1)], "owned": True})
+        self.save(1, track(1, rating="like"), track(3))
+        self.db.append("PL_2", [track(4)])
+        self.db.create_playlist(playlist(3))
+        self.db.append("PL_3", [track(5)])
+        status = self.call("refresh.finish", {"job": plan["job"]})
+        self.assertEqual(status["keptChanges"], 1)
+        self.assertEqual([p["id"] for p in status["playlists"]], ["PL_1", "PL_2", "PL_3"])
+        self.assertEqual(status["songs"], 5)
+
+    def test_failed_items_keep_their_reason_and_album_decision_after_restart(self):
+        plan = self.call("refresh.begin", {"playlists": [playlist(1), playlist(2)],
+                                           "mode": "all", "includeAlbums": False})["refresh"]
+        self.assertFalse(self.db.usable)
+        self.save(1, track(1))
+        self.assertTrue(self.db.usable)
+        self.assertFalse(self.db.can_add)
+        for failure in ("timeout", "temporary"):
+            self.call("refresh.failed", {"job": plan["job"], "id": "PL_2", "reason": failure, "due": 9876})
+        self.db.close()
+        self.open()
+        saved = self.db.status()["refresh"]
+        self.assertEqual(saved["attempts"], 3)
+        item, = saved["remaining"]
+        self.assertEqual((item["due"], item["position"], item["attempts"]), (9876, 2, 2))
+        self.assertEqual((item["reason"], item["firstReason"]), ("temporary", "timeout"))
+        resumed = self.call("refresh.resume", {"job": plan["job"], "includeAlbums": True})
+        self.assertFalse(resumed["refresh"]["includeAlbums"])
+        for operation in ("refresh.failed", "refresh.playlist", "refresh.cancel", "refresh.resume", "refresh.finish"):
+            with self.assertRaises(ValueError):
+                self.call(operation, {"job": "a-previous-run", "id": "PL_2", "rows": [], "owned": True})
+        status = self.call("refresh.one", {**playlist(2), "rows": [track(2)], "change": 0})
+        self.assertEqual(status["refresh"]["recovered"], 1)
+        self.assertEqual(status["refresh"]["attempts"], 4)
+        self.assertTrue(status["canAdd"])
+        self.assertIsNone(self.call("refresh.finish")["albumWork"])
+
+    def test_a_full_disk_preserves_the_previous_playlist_and_remaining_work(self):
+        self.begin(1)
+        self.save(1, track(1))
+        self.call("refresh.finish")
+        self.begin(1, mode="selected")
+        pages = self.db.db.execute("PRAGMA page_count").fetchone()[0]
+        self.db.db.execute(f"PRAGMA max_page_count={pages}")
+        with self.assertRaises(sqlite3.OperationalError) as caught:
+            self.save(1, track(2, title="Large row " * 30000))
+        self.assertEqual(caught.exception.sqlite_errorcode, sqlite3.SQLITE_FULL)
+        self.db.close()
+        self.open()
+        self.assertTrue(self.db.contains(track(1)["id"]))
+        self.assertFalse(self.db.contains(track(2)["id"]))
+        self.assertEqual(self.db.status()["refresh"]["remaining"][0]["id"], "PL_1")
+        self.save(1, track(2))
+        self.assertTrue(self.call("refresh.finish")["ready"])
+
+    def test_restore_keeps_a_new_destination_and_only_flags_changed_playlists(self):
+        self.begin(1, 2)
+        self.save(1, track(1))
+        self.save(2, track(2))
+        self.call("refresh.finish")
+        stale = {**playlist(1), "rows": [track(1)], "change": self.db.playlist("PL_1")["change"]}
+        original = self.call("collection.backup")
+        # A newer read of identical contents changes the read revision alone.
+        # It should not prevent edits to an otherwise unchanged playlist.
+        self.call("refresh.one", {**playlist(2), "rows": [track(2)], "change": self.db.playlist("PL_2")["change"]})
+        self.db.append("PL_1", [track(3)])
+        self.db.create_playlist(playlist(3))
+        self.db.append("PL_3", [track(4)])
+        self.db.db.execute("INSERT INTO action_subscribed(artist,channel) VALUES('artist','channel')")
+        status = self.call("collection.restore", original)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.call("refresh.one", stale)
+        self.assertEqual(self.db.status()["reviewPlaylists"], ["PL_1", "PL_3"])
+        self.assertEqual(status["reviewPlaylists"], ["PL_1", "PL_3"])
+        self.assertFalse(status["canAdd"])
+        self.assertTrue(status["usable"])
+        self.assertFalse(self.db.playlist("PL_3")["complete"])
+        self.assertEqual(self.db.db.execute("SELECT channel FROM action_subscribed").fetchone()[0], "channel")
+        for identifier, rows in [(1, [track(1), track(3)]), (3, [track(4)])]:
+            change = self.db.playlist(playlist(identifier)["id"])["change"]
+            status = self.call("refresh.one", {**playlist(identifier), "rows": rows, "change": change})
+            self.assertTrue(self.db.contains(rows[-1]["id"]))
+        self.assertEqual(status["reviewPlaylists"], [])
+        self.assertFalse(status["restoreReview"])
+        self.assertTrue(status["canAdd"])
+
+    def test_restore_preserves_the_latest_report_even_if_the_snapshot_has_none(self):
+        blank = self.call("collection.backup")
+        self.call("diagnostics.save", {"text": "MMRPGS diagnostic report\nFirst failure"})
+        older = self.call("collection.backup")
+        latest = "MMRPGS diagnostic report\nSecond failure"
+        self.call("diagnostics.save", {"text": latest})
+        for backup in (older, blank):
+            self.call("collection.restore", backup)
+            self.assertEqual(self.call("diagnostics.load"), latest)
+
+    def test_restore_cannot_erase_an_uncertain_creation_or_replace_a_job_with_a_late_result(self):
+        plan = self.begin(1)["refresh"]
+        original = self.call("collection.backup")
+        pending = {"kind": "create", "title": playlist(2)["title"], "token": "reservation"}
+        self.db.set("imports.pending", pending)
+        with self.assertRaisesRegex(ValueError, "Add Songs"):
+            self.call("collection.restore", original)
+        self.assertEqual(self.db.get("imports.pending"), pending)
+        self.db.set("imports.pending", None)
+        status = self.call("collection.restore", original)
+        self.assertNotEqual(status["refresh"]["job"], plan["job"])
+        with self.assertRaises(ValueError):
+            self.call("refresh.playlist", {**playlist(1), "job": plan["job"], "rows": [track(1)]})
+        self.assertEqual(self.db.status()["songs"], 0)
+
     def test_single_writer_and_invalid_account(self):
         with self.assertRaises(ValueError):
             Database(self.directory, "account A")
@@ -398,9 +586,19 @@ class SavedCollection(unittest.TestCase):
         self.assertEqual(self.db.path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.db.folder.stat().st_mode & 0o777, 0o700)
 
+    def test_incompatible_database_is_never_reinitialized(self):
+        path = self.db.path
+        self.db.db.execute("PRAGMA user_version=74")
+        self.db.close()
+        with self.assertRaisesRegex(ValueError, "compatible"):
+            self.open()
+        with closing(sqlite3.connect(path)) as unchanged:
+            self.assertEqual(unchanged.execute("PRAGMA user_version").fetchone()[0], 74)
+            self.assertTrue(unchanged.execute("SELECT value FROM settings WHERE key='identity'").fetchone())
 
-def request(op, data=None, identifier=7, account="account A"):
-    return encode({"op": op, "id": identifier, "account": account, "data": data or {}})
+
+def request(op, data=None, identifier=7, account="account A", version="3.0.2"):
+    return encode({"op": op, "id": identifier, "account": account, "version": version, "data": data or {}})
 
 
 def decoded(buffer):
@@ -413,6 +611,147 @@ def decoded(buffer):
 
 
 class FirefoxConnection(unittest.TestCase):
+    def test_large_refresh_plan_arrives_in_order_even_after_restarting_the_helper(self):
+        playlists = [dict(playlist(i), id=f"PL{i:032d}") for i in range(1, 4000)]
+        with tempfile.TemporaryDirectory() as directory:
+            for message in (request("refresh.begin", dict(mode="all", playlists=playlists)),
+                            request("collection.status")):
+                output = io.BytesIO()
+                serve(directory, io.BytesIO(message), output)
+                parts = decoded(output.getvalue())
+                self.assertGreater(len(parts), 1)
+                for index, part in enumerate(parts):
+                    self.assertTrue(part["ok"])
+                    self.assertEqual((part["id"], part["part"], part["parts"]), (7, index, len(parts)))
+                    self.assertLess(len(encode(part)), 1024 * 1024)
+                result = json.loads("".join(part["text"] for part in parts))
+                self.assertEqual([item["id"] for item in result["refresh"]["remaining"]],
+                                 [item["id"] for item in playlists])
+
+    def test_helper_version_precedes_database_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = io.BytesIO()
+            messages = [
+                request("helper.version"), request("collection.status", version="3.0.1"),
+                encode({"op": "collection.status", "id": 8, "account": "old extension"})
+            ]
+            serve(directory, io.BytesIO(b"".join(messages)), output)
+            handshake, outdated, missing = decoded(output.getvalue())
+            self.assertEqual(handshake["result"], {"version": "3.0.2"})
+            for failure in (outdated, missing):
+                self.assertFalse(failure["ok"])
+                self.assertIn("same MMRPGS download", failure["error"])
+            self.assertEqual(os.listdir(directory), [])
+
+    def test_upgrade_the_installed_301_helper_with_an_unfinished_refresh_and_edit(self):
+        # Use the actual 3.0.1 installer, executable and database in a separate
+        # home directory. This process already has the newer modules imported.
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            collection = home / "Custom location"
+            environment = {**os.environ, "HOME": str(home)}
+            with zipfile.ZipFile(NATIVE.parent / "installers/MMRPGS-3.0.1.zip") as archive:
+                archive.extractall(home)
+            old = home / "MMRPGS-3.0.1/native"
+            subprocess.run([sys.executable, old / "install.py", "--directory", collection],
+                           cwd=home, env=environment, check=True, capture_output=True)
+            launcher = home / ".local/share/mmrpgs/host/start"
+
+            def send(*messages):
+                result = subprocess.run([launcher], input=b"".join(messages), check=True,
+                                        env=environment, capture_output=True, cwd=home)
+                replies = decoded(result.stdout)
+                self.assertEqual(len(replies), len(messages))
+                self.assertTrue(all(x["ok"] for x in replies), replies)
+                return [reply["result"] for reply in replies]
+
+            first = {"mode": "all", "playlists": [playlist(1), playlist(2)]}
+            artist = track(1)["artists"][0]
+            inputs = [{"kind": "name", "value": artist["name"]}]
+            start = send(request("refresh.begin", first),
+                         request("refresh.playlist", {**playlist(1), "rows": [track(1)]}),
+                         request("refresh.playlist", {**playlist(2), "rows": [track(2)]}),
+                         request("refresh.finish"), request("imports.start", {"inputs": inputs}))[-1]
+            job = start["id"]
+            profile = {**artist, "input": artist["name"], "aliases": [artist["id"]]}
+            report = "MMRPGS diagnostic report\nA previous issue."
+            earlier = send(
+                request("imports.stage", dict(job=job, stage="input", item=0, profiles=[profile])),
+                request("imports.choose", dict(job=job, decisions=[dict(index=0, id=artist["id"], use=True)])),
+                request("imports.artists", dict(job=job, channels=[artist["id"]])),
+                request("imports.stage", dict(job=job, stage="artist", item=artist["id"], albums=["MPRE0"])),
+                request("imports.stage", dict(job=job, stage="release", item="MPRE0", albums=[], rows=[track(3)])),
+                request("imports.finish", dict(job=job)),
+                request("imports.start", dict(inputs=inputs, replace=job)),
+                request("imports.prepare", dict(job=job)),
+                request("refresh.begin", first),
+                request("refresh.playlist", {**playlist(2), "rows": [track(2)]}),
+                request("diagnostics.save", dict(text=report)),
+                request("imports.status"), request("imports.choices"), request("collection.backup"))
+            previous, choices, backup = earlier[-3:]
+            original = Path(backup["path"]).read_bytes()
+            self.assertEqual(previous["pending"]["ids"], [track(3)["id"]])
+            self.assertEqual(previous["pending"]["id"], "PL_1")
+            self.assertTrue(choices[0]["included"])
+            self.assertTrue(previous["scan"]["id"])
+            subprocess.run([sys.executable, NATIVE / "install.py"], check=True, cwd=home,
+                           env=environment, capture_output=True)
+            status, converted, decisions, diagnostics = send(
+                request("collection.status"), request("imports.status"),
+                request("imports.choices"), request("diagnostics.load"))
+            self.assertTrue(Path(status["path"]).is_relative_to(collection))
+            self.assertEqual(status["songs"], 2)
+            for key in ("scan", "last", "pending"):
+                self.assertEqual(converted[key], previous[key])
+            self.assertEqual(decisions, choices)
+            self.assertEqual(diagnostics, report)
+            self.assertTrue(status["usable"])
+            self.assertFalse(status["ready"])
+            self.assertEqual([item["id"] for item in status["refresh"]["remaining"]], ["PL_1"])
+            self.assertIsNone(status["refresh"]["includeAlbums"])
+            self.assertIsNone(status["refresh"]["remaining"][0]["position"])
+            self.assertEqual(len(status["backups"]), 2)
+            safety, = set(status["backups"]) - {backup["name"]}
+            with closing(sqlite3.connect(Path(backup["path"]).parent / safety)) as saved:
+                self.assertEqual(saved.execute("PRAGMA user_version").fetchone()[0], 1)
+
+            # Interrupt a conversion after the first schema change. Both
+            # the database and its safety copy must retain the old format.
+            failed = home / "Interrupted upgrade"
+            replica = failed / Path(status["path"]).parent.name
+            replica.mkdir(parents=True)
+            shutil.copyfile(backup["path"], replica / "MMRPGS.sqlite")
+            with patch("albums.setup", side_effect=sqlite3.OperationalError("Out of space")):
+                with self.assertRaisesRegex(sqlite3.OperationalError, "Out of space"):
+                    Database(failed, "account A")
+            copies = list(replica.rglob("*.sqlite"))
+            self.assertEqual(len(copies), 2)
+            for path in copies:
+                with closing(sqlite3.connect(path)) as saved:
+                    self.assertEqual(saved.execute("PRAGMA user_version").fetchone()[0], 1)
+                    self.assertNotIn("change", [row[1] for row in saved.execute("PRAGMA table_info(playlists)")])
+                    self.assertEqual(saved.execute("SELECT count(*) FROM songs").fetchone()[0], 2)
+
+            database = Database(collection, "account A")
+            self.addCleanup(database.close)
+            with self.assertRaisesRegex(ValueError, "Choose whether"):
+                database.call("refresh.resume", {"job": status["refresh"]["job"]})
+            for choice in (False, True):
+                restored = database.call("collection.restore", backup)
+                self.assertEqual(Path(backup["path"]).read_bytes(), original)
+                self.assertIsNone(restored["refresh"]["includeAlbums"])
+                self.assertEqual(database.get("imports.pending")["ids"], [track(3)["id"]])
+                resumed = database.call("refresh.resume", {"job": restored["refresh"]["job"],
+                                                           "includeAlbums": choice})
+                self.assertIs(resumed["refresh"]["includeAlbums"], choice)
+            self.assertEqual(database.call("diagnostics.load"), report)
+            self.assertEqual(database.db.execute("PRAGMA user_version").fetchone()[0], 2)
+            database.close()
+            subprocess.run([sys.executable, NATIVE / "install.py", "--uninstall"], check=True,
+                           cwd=home, env=environment, capture_output=True)
+            self.assertTrue(Path(backup["path"]).is_file())
+            self.assertTrue(Path(status["path"]).is_file())
+
     def test_reports_use_literal_explanations_and_omit_private_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             output = io.BytesIO()

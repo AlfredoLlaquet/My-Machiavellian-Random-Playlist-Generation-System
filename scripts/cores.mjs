@@ -39,7 +39,45 @@ export async function buildCores() {
         '      }'
       ].join('\n'));
       const conflict = "'A playlist title changed during discovery. Run the tool again.'";
+      code = once(code, '      if (value) return value;', [
+        '      if (value && target && value.targetId && target !== value.targetId)',
+        '        fail("The next page belongs to a different catalog.");',
+        '      if (value) return value;'
+      ].join('\n'));
+      code = once(code, '        scope = legacy;\n        continue;', [
+        '        if (targetId && legacy.targetId && legacy.targetId !== targetId)',
+        '          fail("The next page belongs to a different library list.");',
+        '        scope = legacy;',
+        '        continue;'
+      ].join('\n'));
+      code = once(code, '        item.messageRenderer\n      )', [
+        '        (item.messageRenderer && /^(?:no playlists(?: yet)?|your library is empty)[.!]?$/i.test(',
+        '          textOf(item.messageRenderer.text).trim()))',
+        '      )'
+      ].join('\n'));
       code = once(code, 'fail(' + conflict + ');', 'throw Object.assign(new Error(' + conflict + '), {fatal:true});');
+      code = once(code, '    return { id, title };', [
+        '    if ([r.playlistId, ...browseIds.map(value => value.slice(2)),',
+        '        ...endpoints.map(endpoint => endpoint.watchPlaylistEndpoint?.playlistId)]',
+        '        .some(value => value && value !== id))',
+        '      fail("YouTube Music returned conflicting IDs on a playlist card.");',
+        '    return { id, title };'
+      ].join('\n'));
+      // Replacing a saved playlist requires evidence that a missing list means zero songs.
+      // The playlist ID identifies the shelf but says nothing about its contents.
+      code = once(code, '(declared === 0 || (declared === null && identified.length === 1))',
+        '(declared === 0 || (declared === null && emptyNotice && identified.length === 1))');
+      code = once(code, '      const parsed = unpack(scope);', [
+        '      if ((scope.playlistId && ![id, "VL" + id].includes(scope.playlistId)) ||',
+        '          (targetId && scope.targetId && targetId !== scope.targetId) ||',
+        '          (scope.targetId?.startsWith("VL") && scope.targetId !== "VL" + id))',
+        '        fail("YouTube Music returned a page from a different playlist.");',
+        '      const parsed = unpack(scope);',
+        '      if (scope.contents.some(item => item.messageRenderer &&',
+        '          !/^(?:this playlist is empty|no (?:songs|tracks|videos)(?: yet| in this playlist)?|unavailable videos are hidden)[.!]?$/i.test(',
+        '            textOf(item.messageRenderer.text).trim())))',
+        '        fail("YouTube Music returned a message instead of the playlist entries.");'
+      ].join('\n'));
       // Attach the rating, duration and exact playlist entry ID at the point where
       // the original renderer is available. Keep the bookmarklet's pagination rules.
       code = once(code, 'rows.push(musicRow(item.musicResponsiveListItemRenderer));',
@@ -60,6 +98,68 @@ export async function buildCores() {
       strict = strict.trimEnd().slice(0,-1) +
         "  throw Object.assign(new Error('Too many catalog pages.'), {fatal:true, retryCatalog:true});\n  }\n";
       code = once(code, walk, strict);
+      // An empty shelf is a usable answer. A missing shelf cannot establish
+      // that an artist has no matches or no releases. Retain the releases
+      // collected on other shelves when one catalog route fails.
+      code = once(code, '      const id = artistId(e?.browseId);', [
+        '      const id = artistId(e?.browseId);',
+        '      if (nameKey(title) === nameKey(name) && (!pageType(e) || pageType(e) === "MUSIC_PAGE_TYPE_ARTIST") &&',
+        '          !/^UC[A-Za-z0-9_-]+$/.test(id || ""))',
+        '        fail("YouTube Music omitted the profile address of a matching artist.");'
+      ].join('\n'));
+      code = once(code, ' albums.add(e.browseId);', [
+        ' albums.add(e.browseId);',
+        '    else if (r && cardTitle(r)) fail("YouTube Music omitted the address of a listed release.");'
+      ].join('\n'));
+      code = once(code, "    for (const r of find(root, 'musicCardShelfRenderer')) consume({ musicCardShelfRenderer: r });",
+        "    if (!find(root, 'musicCardShelfRenderer').length && !find(root, 'musicShelfRenderer').length &&\n" +
+        "        !find(root, 'messageRenderer').length) fail('YouTube Music omitted the artist search results.');\n" +
+        "    for (const r of find(root, 'musicCardShelfRenderer')) consume({ musicCardShelfRenderer: r });");
+      code = once(code, "    for (const scope of scopes)\n      await walk(scope, body,",
+        "    if (!scopes.length) fail('YouTube Music omitted the list of releases.');\n" +
+        "    for (const scope of scopes)\n      await walk(scope, body,");
+      // The search supplied a channel ID. A missing preview for one
+      // namesake cannot rule out every other match for the same name.
+      code = once(code, '          if (mustStop(e)) throw e;\n        }\n      }\n    });\n    const groups =',
+        '          if (e.canceled || (e.fatal && !e.retryCatalog)) throw e;\n' +
+        '          artist.previewFailed = true;\n' +
+        '          deps.previewFailure?.(e);\n        }\n      }\n    });\n    const groups =');
+      const catalog = code.slice(code.indexOf('  async function artistCatalog('),code.indexOf('  function ownerFor('));
+      let allShelves = once(catalog, '    if (artist.routes?.length > 1) {',
+        '    let incomplete;\n' +
+        '    function recordFailure(error) {\n' +
+        '      if (error.canceled || (error.fatal && !error.retryCatalog)) throw error;\n' +
+        '      incomplete ??= error;\n' +
+        '    }\n' +
+        '    if (artist.routes?.length > 1) {');
+      allShelves = once(allShelves, '      return;\n    }\n    const json = await artistPage(artist.id),',
+        '      if (incomplete) throw incomplete;\n      return;\n    }\n    const json = await artistPage(artist.id),');
+      allShelves = once(allShelves, '    const takeRow = (item) => {',
+        "    if (!root || !Object.keys(root).length) fail('YouTube Music omitted the artist catalog.');\n" +
+        "    const takeRow = (item) => {");
+      allShelves = allShelves.replaceAll('if (mustStop(e)) throw e;', 'recordFailure(e);');
+      // Some artist pages offer the next tracks or releases on the shelf
+      // itself. There need not be a separate link to a full list.
+      for (const consume of ['takeRow(item)', 'albumCards(item, albums)']) {
+        allShelves = once(allShelves, [
+          '      for (const item of shelf.contents || [])',
+          '        try {',
+          '          ' + consume + ';',
+          '        } catch (e) {',
+          '          recordFailure(e);',
+          '        }'
+        ].join('\n'), [
+          '      try {',
+          "        await walk(shelf, {browseId:artist.id}, 'contents', item => {",
+          "          try { " + consume + "; } catch (error) { recordFailure(error); }",
+          "        });",
+          '      } catch (e) {',
+          '        recordFailure(e);',
+          '      }'
+        ].join('\n'));
+      }
+      allShelves = allShelves.trimEnd().slice(0,-1) + '  if (incomplete) throw incomplete;\n  }\n';
+      code = once(code, catalog, allShelves);
     }
     parts.push('export ' + code + '\n');
   }
@@ -67,6 +167,8 @@ export async function buildCores() {
 const entries = makeCollectionDuplicatesCore({});
 const ratings = makeCollectionLikesCore({});
 export function parseMusicRow(renderer, playlistId) {
+  if (!renderer || typeof renderer !== 'object' || Array.isArray(renderer) || !Object.keys(renderer).length)
+    throw new Error('YouTube Music returned an empty song entry.');
   const { removableIn, ...row } = entries.musicRow(renderer);
   const mask = ratings.ratingOf(renderer, row.id);
   row.rating = mask & 4 ? 'dislike' : mask & 2 ? 'like' : mask === 1 ? 'unrated' : 'unknown';

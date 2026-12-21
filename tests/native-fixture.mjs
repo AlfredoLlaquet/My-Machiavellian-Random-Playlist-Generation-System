@@ -34,6 +34,13 @@ export async function nativeFixture(t, {initialize = true} = {}) {
         const reply = JSON.parse(buffer.subarray(4, size + 4));
         buffer = buffer.subarray(size + 4);
         const handler = pending.get(reply.id);
+        if (reply.part !== undefined) {
+          const parts = handler.fragments ??= [];
+          assert.equal(parts.length, reply.part);
+          parts.push(reply.text);
+          if (parts.length < reply.parts) continue;
+          reply.result = JSON.parse(parts.join(''));
+        }
         pending.delete(reply.id);
         if (reply.ok) handler.resolve(reply.result);
         else handler.reject(new Error(reply.error));
@@ -45,7 +52,7 @@ export async function nativeFixture(t, {initialize = true} = {}) {
     ui.db = (op, data = {}) => new Promise((resolve, reject) => {
       const id = next++;
       pending.set(id, {resolve, reject});
-      const body = Buffer.from(JSON.stringify({id, account: 'fixture', op, data}));
+      const body = Buffer.from(JSON.stringify({id, account: 'fixture', version: '3.0.2', op, data}));
       child.stdin.write(Buffer.concat([Buffer.from(new Uint32Array([body.length]).buffer), body]));
     });
   }

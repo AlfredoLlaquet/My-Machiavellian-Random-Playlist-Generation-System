@@ -14,15 +14,36 @@ from database import Database
 
 
 LENGTH = struct.Struct("=I")
+VERSION = "3.0.2"
 MAX_REQUEST = 64 * 1024 * 1024
 MAX_REPLY = 950 * 1024
+
+
+class ReplyTooLarge(ValueError):
+    """Firefox needs this result in several messages."""
 
 
 def encode(reply):
     body = json.dumps(reply, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
     if len(body) > MAX_REPLY:
-        raise ValueError("The reply is too large for Firefox. Request fewer results at once.")
+        raise ReplyTooLarge("The reply is too large for one Firefox message.")
     return LENGTH.pack(len(body)) + body
+
+
+def success(identifier, result):
+    """Send ordinary results in one message, even on a large collection."""
+    try:
+        return (encode({"id": identifier, "ok": True, "result": result}),)
+    except ReplyTooLarge:
+        pass
+    # Split the serialized result at Unicode character boundaries. Even if
+    # every character needs six bytes of escaping, one part fits in Firefox.
+    text = json.dumps(result, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    size = 150_000
+    count = (len(text) + size - 1) // size
+    return (encode({"id": identifier, "ok": True, "part": index, "parts": count,
+                    "text": text[start:start + size]})
+            for index, start in enumerate(range(0, len(text), size)))
 
 
 def failure(identifier, message, error):
@@ -32,7 +53,7 @@ def failure(identifier, message, error):
     while trace:
         code = trace.tb_frame.f_code
         name = Path(code.co_filename).name
-        if name in {"host.py", "database.py", "actions.py", "imports.py"}:
+        if name in {"host.py", "database.py", "actions.py", "imports.py", "albums.py"}:
             detail["source"] = f"{name}:{trace.tb_lineno}"
             # Only literal messages from this helper may appear in the report.
             if type(error) is ValueError and message in code.co_consts:
@@ -68,24 +89,31 @@ def serve(directory, source, destination):
                 if not 0 <= identifier <= 2**53 - 1:
                     identifier = None
                     raise ValueError("The extension sent an invalid request number.")
-                if database is None:
-                    account = request.get("account")
-                    database = Database(directory, account)
-                elif request.get("account") != account:
+                # Check both programs before opening or upgrading any collection.
+                if request.get("version") != VERSION:
+                    raise ValueError("Install the helper and load the extension from the same MMRPGS download.")
+                if database is not None and request.get("account") != account:
                     raise ValueError("The account changed. Reopen MMRPGS for the selected account.")
-                result = database.call(request.get("op"), request.get("data", {}))
-                reply = encode({"id": identifier, "ok": True, "result": result})
+                if request.get("op") == "helper.version":
+                    result = {"version": VERSION}
+                else:
+                    if database is None:
+                        account = request.get("account")
+                        database = Database(directory, account)
+                    result = database.call(request.get("op"), request.get("data", {}))
+                replies = success(identifier, result)
             except (UnicodeError, RecursionError, json.JSONDecodeError) as error:
-                reply = failure(identifier, "The message could not be decoded.", error)
+                replies = (failure(identifier, "The message could not be decoded.", error),)
             except ValueError as error:
                 message = str(error)[:1500].encode("utf-8", "replace").decode()
-                reply = failure(identifier, message, error)
+                replies = (failure(identifier, message, error),)
             except (sqlite3.Error, OSError) as error:
-                reply = failure(identifier, f"The helper could not use the collection on disk. {error}", error)
+                replies = (failure(identifier, f"The helper could not use the collection on disk. {error}", error),)
             except Exception as error:
                 # The request may contain private collection data. Never print it to Firefox.
-                reply = failure(identifier, "The helper could not process this request. Check the helper version.", error)
-            destination.write(reply)
+                replies = (failure(identifier, "The helper could not process this request. Check the helper version.", error),)
+            for reply in replies:
+                destination.write(reply)
             destination.flush()
     finally:
         if database is not None:
@@ -96,7 +124,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     if len(sys.argv) > 2 and sys.argv[2] != "mmrpgs@thecrumbs.org":
         sys.exit("Only the MMRPGS extension can start this helper.")
-    settings = json.loads((HERE / "settings.json").read_text(encoding="utf-8"))
+    settings = json.loads((HERE.parent / "settings.json").read_text(encoding="utf-8"))
     try:
         serve(Path(settings["directory"]), sys.stdin.buffer, sys.stdout.buffer)
     except BrokenPipeError:

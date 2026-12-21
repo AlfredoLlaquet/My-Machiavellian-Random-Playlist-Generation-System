@@ -5,7 +5,7 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-MMRPGS 3.0.1 combines the five Music tools in one Firefox extension.
+MMRPGS 3.0.2 combines the five Music tools in one Firefox extension.
 A local Python 3.11 or newer helper keeps separate SQLite databases
 per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
@@ -38,101 +38,266 @@ The seven standalone bookmarklets remain independent. Sections 2 through
 5 below describe those bookmarklets. When their storage or recovery rules
 differ from the extension, use the rules in this section for the extension.
 
-The toolbar chooses one YouTube Music tab. The dashboard owns one native
-connection. Only the Music tab constructs authenticated site requests.
-Check the account and origin on every request. Never pass session cookies
-to the dashboard, helper, backup, tests or logs. Keep automatic retries
-limited to reads. If a write may have reached Music, preserve the saved
-attempt and use the recovery path for that operation.
+Accounts, installation and the local connection
 
-Firefox starts org.thecrumbs.mmrpgs from the current desktop login's
-native messaging directory. The helper accepts one account per connection
-and holds an exclusive advisory lock for the account. The installed files
-must be the same version as the extension. Always use Python 3.11 or later
-with SQLite. Preserve the chosen directory when reinstalling. Uninstalling
-must leave the collection and backups intact. Treat a database version
-change as a migration. Preserve a recoverable original before conversion.
-Never respond to a compatibility problem by deleting or rebuilding data.
+The toolbar opens a dashboard for one signed-in Music tab. The dashboard
+keeps the original account in the browser history entry, including across
+a reload or Reconnect. Only the Music tab builds authenticated requests.
+Check the account and origin before and after each request. Never pass
+cookies or authentication headers to the dashboard, helper, tests or logs.
+If the tab closes, the account changes or the session expires, stop.
+Reopen the dashboard from the intended signed-in tab.
 
-The collection database is authoritative. Only a requested refresh,
-a pasted playlist address or an explicit recovery check may read the
-numbered playlists. Never discover them when opening the extension,
-preparing a new import, confirming playlist creation or drawing a sample.
-The following boundaries apply to every tool.
+Firefox starts org.thecrumbs.mmrpgs from the desktop login's native
+messaging directory. Use Python 3.11 or later with SQLite 3.26 or later.
+Install all five helper modules before switching the current link to the
+new set. Preserve the chosen directory when reinstalling. Uninstalling
+must leave collections and backups intact. The helper checks the extension
+version before opening a database and accepts one account per connection.
+An exclusive advisory lock protects that account. The helper exchanges
+JSON messages with Firefox. Each starts with a four-byte length. Limit
+incoming messages to 64 MiB and individual replies to 950 KiB. Page
+through search results. The list of 3,999 numbered playlists and their
+remaining work can exceed one reply. For oversized results, native/host.py
+splits the JSON text into consecutive parts of up to 150,000 Unicode
+characters. Carry the request number, part number and total in each
+message. The dashboard checks the sequence for that request and parses
+the result only after the final part. Treat a damaged reply as a lost
+connection. Never rerun an edit to reconstruct its result.
 
-  Collection. A full discovery records the list of targets before reading
-  their contents. Commit each replacement and remove that playlist from the
-  remaining work in one transaction. Reconcile disappeared playlists only
-  after confirmation and successful completion. A list-only refresh may
-  change membership and names but must leave retained entries untouched.
-  New playlists remain unread until requested. Count omitted entries
-  toward capacity. Read missing album credits separately in small batches.
-  Preserve local progress when a page fails, the browser closes or a
-  session changes. Validate backups and make a safety copy before restore.
+After a disconnect, extension/connection.js can reconnect once if at least
+one local query is pending and all pending queries are safe to repeat.
+Check the version, account, collection path and saved refresh before
+repeating those queries. Keep other operations stopped.
+A query that advances a queue is a change. Never repeat a change because
+a reply went missing. The Reconnect button lets the reader check saved
+work after a lost connection. Reload saved progress updates the controls
+from local data.
 
-  Identify playlists by ID. Different playlists can have the same title.
-  An empty final array ends discovery normally. If a later page cannot be
-  read after at least one numbered playlist was identified, keep the last
-  usable list and warn. Never stop at a particular count. Cancellation,
-  account changes, conflicting titles for the same ID, lost sessions,
-  offline status and exhausted rate limits still stop discovery.
-  A complete, empty first collection requires explicit confirmation.
+Database changes and backups
 
-  Store an incomplete discovery as partial or partial-list. Neither mode
-  may delete an unseen playlist, clear resolved credits or advance the
-  last full-read date. Only partial reads the playlists and can initialize
-  a new collection. Save the original page details with unfinished work
-  so Resume refresh can explain the warning without requesting the list.
-  Keep the warning in Collection until the next complete list is saved.
+The helper recognizes the previous SQLite format by its version, account
+and schema. Before upgrading version 1 to version 2 it makes a validated
+safety copy. Convert in a transaction. Preserve playlists, choices, scans,
+unfinished edits and diagnostic reports. Reject an unknown format without
+deleting the database. A full or partial refresh from a previous version
+may lack the album choice. Require the reader to choose before resuming.
+Avoid assigning a guessed position to an older unfinished playlist.
 
-  Reports. All five tools and Collection share extension/diagnostics.js.
-  Send it fixed operation labels, numeric counts and recognized response
-  fields. Count repeated warnings and retain the first example of each
-  kind, the most recent six requests and the last failed request.
-  Never copy arbitrary errors, names, account identifiers, credentials,
-  URLs, request bodies, raw responses, local paths or general progress
-  messages into a report. scripts/build.mjs collects fixed error messages
-  in extension/report-messages.js. The helper supplies the source module,
-  line number and relevant error codes. Check any new fields for privacy.
+The “Back up now” button creates a dated SQLite snapshot for the current
+account. “Restore backup” accepts a regular file listed in that account’s
+backups folder. Open the backup read-only, validate its format and run
+SQLite consistency and foreign key checks. Convert and reconcile a
+private working copy.
+Back up the current database before replacing it. Keep the latest report
+and protect confirmed and uncertain edits on Music. Reject a conflicting
+unfinished import or listening playlist. Give each restored edit a fresh
+identifier while preserving the original request for comparison with
+other backups. Renew playlist and album job identifiers too. Late replies
+must never change restored work.
 
-  Store one report per account in the existing SQLite settings. Record
-  the first warning promptly and show warnings below the progress message.
-  Update the report at the end of a run with warnings or errors. A run
-  with no warnings or errors must leave the previous report alone.
-  The report must remain available for copying and download even when the
-  helper cannot save it. A diagnostic failure must never trigger a retry
-  of a Music write. Never send reports to an external service.
+A restore cannot undo edits on Music. Compare both sets of playlists and
+entries, retain newly discovered playlists as unread and mark differences
+for review. A complete fresh read without hidden or unidentified entries
+can clear the review mark. Do not send additions while an affected playlist
+still needs checking. Keep independent searches, counts and exports usable.
 
-  Add Songs. Persist the draft separately from the last completed artist
-  scan. Store resolved names, selected profiles, releases, skipped items
-  and distinct tracks. Replace the previous completed scan only when the
-  new scan reaches completion. Do not equate this with finishing writes.
-  Compare against local video IDs. Record the destination and each group
-  of up to 50 additions before sending. Use a new playlist ID immediately.
-  Store accepted changes and queue progress together. A lost creation
-  reply requires identification by address or confirmation that creation
-  failed. A lost edit reply requires a targeted read requested by the
-  operator. Never replay a possibly accepted batch on startup.
+Requests, waits and interruptions
 
-  Random Songs. Keep the compact local sampling pool consistent when
-  entries change. Draw distinct IDs without replacement and enforce
-  collaborator limits whenever feasible. Save the full requested order.
-  Verify only the newly created listening playlist. Never use a collection
-  playlist as the listening destination, even after an interrupted request.
+The saved collection is authoritative. Only a requested refresh, a pasted
+playlist address or an explicit recovery check may read numbered playlists.
+Opening the dashboard, preparing an import, confirming playlist creation
+and drawing a sample must never launch a collection scan. Pause stops
+issuing requests after outstanding work settles. Resume continues that run.
+Cancel also interrupts waits and leaves confirmed results and uncertain
+edits on disk. Check for cancellation before dispatch and after every wait.
 
-  List Artists. Maintain counts by album owner. For Various Artists use
-  the first track credit. Keep ambiguous credits separate. Count locally.
-  Contact artist pages for subscriptions only when selected. Reuse earlier
-  confirmations and leave previous subscriptions alone.
+Give each Music request 45 seconds. A 401 response or evidence that the
+session expired stops requests. A 403 denial confined to one resource can
+leave other work available. Treat errors inside successful HTTP replies,
+missing results, repeated pages and conflicting identifiers explicitly.
+A playlist page with both valid entries and an error notice can be
+incomplete. Check the target of continuation pages, reject empty song
+records and distinguish recognized empty results from error text. Missing
+links for matching artists and listed releases leave reads unfinished.
+Preserve complete data and independently identified releases.
 
-  Delete Duplicates. Use the saved occurrence identifiers and the matching
-  playlist to specify exactly what is being removed. Preserve the keeper.
-  Save the memo and any unresolved operation. A missing identifier cannot
-  be replaced by a video ID. Check only a playlist selected for recovery.
+An overall success can conceal a conflicting result for one song or a
+negative subscription state for the requested channel. Inspect individual
+results and error notices before confirming any change. Never infer that
+Music refused an edit simply because the connection failed.
 
-  Like Songs. Save the randomized playlist order and the position within
-  it. A successful dispatch marks all copies as liked. Skip unavailable,
-  unknown and previously rated songs. Do not verify ratings remotely.
+Only browse, search and player requests can take the automatic read path.
+Ordinary temporary failures allow two extra reads after 1 and 2 seconds,
+with up to 10 percent added at random. Collection, album and artist scans
+schedule their own later attempts instead. Give other items their turn
+first. Playlist and album retries wait 2 and 10 seconds plus up to 20
+percent. Artist, name and release retries wait 1 and 3 seconds plus up to
+249 milliseconds. A missing or forbidden resource needs no rapid retries.
+
+All workers share delays for HTTP 502 through 504, a Retry-After header,
+a network outage or a rate limit. Offline status, network failures and
+HTTP 429 use successively longer waits of 5, 15, 30, 60, 120 and 240
+seconds, with up to 10 percent added at random. Honor a longer Retry-After
+value in seconds or as an HTTP date. Count simultaneous failures in one
+wait. Give one pending read priority when service might have recovered.
+A successful reply outside the wait restores the short initial delay.
+An outage that outlasts all six waits, or a required wait over 15 minutes,
+leaves the operation for manual recovery. Outage retries do not spend each
+item's attempts. A wait must never trigger another copy of a Music edit.
+
+Collection and album credits
+
+Identify playlists by ID. Different playlists can share a name. Display
+enough of the ID to distinguish them. A valid empty final list ends
+discovery. A missing list does not. After a later page fails, use the
+numbered playlists already found if possible and warn. Never stop at a
+particular playlist count. Preserve existing data if no numbered playlist
+is returned. A deliberately empty first collection requires confirmation.
+A conflicting identity, cancellation, lost session or service failure
+that exhausts shared waits stops discovery.
+
+Keep the six saved modes distinct.
+
+  all. Save all targets, confirmed removals, the album choice and the
+  remaining playlist records before reading songs. Apply removals only
+  after all required playlists succeed. Retain any playlist changed or
+  reserved for an edit since discovery. Only this completed mode advances
+  Last full playlist read.
+
+  partial. Store what discovery found and the original warning. Read the
+  known targets. Keep every unseen playlist. Neither partial mode can
+  erase earlier credits or advance the full-read date. Preserve the
+  warning in Collection until the next complete list succeeds.
+
+  list and partial-list. Update membership and names without reading any
+  songs or albums. Only a complete list permits confirmed removals. Keep
+  retained entries untouched. Mark new playlists unread.
+
+  selected and add. Read only the chosen playlists or a single new one.
+  “Read all unread playlists” selects just playlists without a complete
+  saved copy. An explicit single-address read can also satisfy one item
+  in an existing plan without changing the others.
+
+Record each item's original and latest failure, attempts, next eligible
+time and saved revision. Check the job and playlist revision before
+accepting a reply. Commit the entire replacement and the progress marker
+in the same transaction. An interrupted playlist may restart at page one.
+A failed page must never replace good entries. Count hidden entries toward
+the 5,000-place limit. Maintain affected song counts, ratings, availability,
+artist credits and the list of eligible video IDs with each change.
+
+“Resume refresh” uses the saved targets without rediscovery. Prefer items
+that have never had a turn. Retry temporary failures twice per run and
+leave definite denials for an explicit retry. Counts of saved playlists
+include recoveries. Keep attempts and outstanding items separate.
+“End refresh” clears the plan and its automatic credit work. Keep
+completed playlists, credits and independent edit records.
+
+When “Read album credits for List Artists” is selected, start that work
+after the first pass through the playlists, even if several failed.
+Never impose a total failure threshold. Alternate available albums and
+playlist retries. Add albums introduced by later reads to the same job.
+Recheck the queue after the last playlist. The unchecked choice makes no
+automatic album requests, including on resume. “Read missing album credits”
+can run separately on saved songs while a playlist plan is outstanding.
+
+A full request schedules each album once for a fresh check. A partial
+discovery or a new pass for missing credits uses unresolved albums. Keep
+good credits available throughout. The helper in native/albums.py keeps
+the queue, outcomes and counters in SQLite. An index finds up to 24 due
+albums at a time. The reader in extension/albums.js runs up to three
+requests together and saves each usable reply even if another fails.
+Keep temporary failures for later attempts. Record compilations,
+unavailable albums and albums without an identifiable artist separately.
+The last two count as skipped and preserve earlier credits. Avoid
+recounting the whole queue after each group or scanning all songs again
+at startup.
+
+Diagnostics
+
+Collection and all five tools use extension/diagnostics.js. Show current
+work and any earlier warning separately. Save the first warning promptly
+and finish the report after any warning or error, including a recovery.
+Preserve the previous report on a clean run. Keep one report per account
+in SQLite. Use fixed operation and stage labels, numeric counts, waits
+and recognized reply fields. Keep the first example of each warning type,
+the frequency, the last failure and the six latest request summaries.
+
+Private names and identifiers belong only on the dashboard. Never include
+titles, account details, paths, addresses, credentials, request bodies,
+raw replies, arbitrary error text or general progress messages in reports.
+scripts/build.mjs collects fixed messages in extension/report-messages.js.
+The helper supplies source module names, line numbers and relevant error
+codes. Check any new fields for privacy, including saved reports on reload.
+
+Keep View report, Copy diagnostic report and Save diagnostic report as a
+text file available after a storage failure. Latest diagnostic report
+shows the most recently saved report for the account after restart. Never
+send a report automatically or retry a Music edit after a reporting error.
+
+Five Music tools
+
+  Add Songs. Keep an artist scan in progress separate from the last
+  completed scan. Reuse name choices. Explicit channel IDs must leave
+  name choices alone. Collect undecided profiles without guessing which
+  artist the reader wants. Keep reading independent artists and releases.
+  Reuse songs on a shared release when a later choice adds an artist.
+  Save skipped items separately from reads that still need another try.
+
+  Completing the scan means artist and song reading is complete, even
+  with zero additions. Preserve both scans until an older uncertain edit
+  is settled. Replace completed results in one transaction. Compare video
+  IDs locally. Wait for unread playlists and restore checks before adding
+  songs. Require at least 500 free places when choosing a new destination,
+  then fill it to 5,000. Save each creation request and the returned ID.
+  Record the destination and up to 50 additions before sending. Save
+  confirmed edits and queue progress together. A rejection can leave
+  songs for a later run. After an uncertain addition, require “Check this
+  playlist” before “Resume additions.” If creation was uncertain, verify
+  the number, permission and capacity through “Read and use this playlist.”
+  Require confirmation for “No playlist was created.”
+
+  Random Songs. Draw distinct eligible videos locally. Require an
+  available copy, an identifiable artist and no disliked copy. Count
+  every collaborator and explain any relaxation of the artist limit.
+  Reuse playback approvals. Distinguish unavailable tracks from failed
+  checks and seek replacements. Stop before creation if 50 consecutive
+  checks give no verdict. Save the exact order before creating a private
+  listening playlist. Never accept a collection playlist as the target.
+
+  Send at most 50 songs at a time. Repeat creation only after a definite
+  refusal or an unsent request and an explicit choice. For a lost creation
+  reply, verify a pasted destination's name, permission and song order.
+  “Finish saved playlist” checks only that destination. A shorter first
+  part of the selection must contain all confirmed songs. Wait 2, 5 and
+  10 seconds between rechecks and require the last two results to agree.
+  Stop on hidden, reordered, extra or unidentified songs.
+
+  List Artists. Count distinct songs locally by album artist. For Various
+  Artists use the first track credit. Keep ambiguous credits separate and
+  label incomplete coverage. Default to a minimum of 15 and subscriptions
+  enabled. Keep the list available for copying and download during failed
+  subscriptions. Confirm subscriptions by profile and reuse earlier
+  confirmations. “Check pending subscriptions” reads just those profiles
+  and never sends an edit. Raising the minimum must never unsubscribe.
+
+  Delete Duplicates. Match each removal by playlist and exact occurrence
+  identifier, setVideoId. A video ID alone cannot distinguish copies.
+  Preserve the selected copy, memo and pending checks. Honor earlier
+  choices during automatic removal. Skip unidentified entries and let
+  independent groups continue if safe. An uncertain group needs “Read and
+  check this playlist” or a sufficiently recent saved result. Never repeat
+  a deletion during a check. Retain ambiguous results for review.
+
+  Like Songs. Save the random playlist order, position and last request
+  time. Keep dispatches at least 1.2 seconds apart. Skip rated, unknown
+  and unavailable songs. A successful dispatch marks every copy as liked.
+  Never verify ratings remotely. Continue past a rejection. Reserve the
+  exact song before dispatch and hold any uncertain result across restarts
+  and new runs. Keep possibly unsent work from an older version on hold
+  when the previous helper could not know the result. The two choices
+  under “Likes to check” change only the local record.
 
 2. Source map
 -------------
@@ -355,60 +520,125 @@ for example, does not make a partial collection safe to sample.
 ---------------------------
 
 Before each push and for each proposed change, repeat the former
-automatic installer checks manually on a QEMU desktop. Run both Node.js
-20 and 24. Build and verify the extension and the seven bookmarklets
-from the same checkout. The root README describes installation and use.
+automatic installer checks manually on a QEMU desktop. Keep automatic
+workflows disabled. Use a clean, writable checkout of the exact revision.
+Verify both Node.js 20 and 24. Build and verify the extension and the
+seven bookmarklets together. Preserve the candidate archive and digest
+separately before rebuilding. README.md describes installation and use.
 
-On the FreeBSD 15.1 QEMU desktop from agenttools, use the normal tester
-account and a writable checkout. The tested desktop used Python 3.11
-with py311-sqlite3 and Firefox 162.0.2. Install those packages plus Node.js
-and npm in the disposable guest or supply the dependencies from a clean
-npm ci --ignore-scripts on the host. The JavaScript build dependencies
-are portable. Include node_modules when transferring them in an archive.
+For a new version, set matching versions in extension/manifest.json and
+native/host.py. Check the fallback version in extension/connection.js,
+the tests, scripts/package.py, README.md, mmrpgs.txt and BETTER_AGENTS.md.
+Update the packaged instructions, links and module lists. Keep previous
+release archives and checksums intact. The upgrade tests use the actual
+installers/MMRPGS-3.0.1.zip. Never include a profile, private database,
+credentials or test data in the archive.
 
-From the project directory on that desktop, with each Node.js version
-first on the command search path, run the following commands. When the
-guest has no npm executable, run the equivalent commands shown below
-after copying the dependencies. Set PYTHON to the installed interpreter.
+Use the FreeBSD 15.1 QEMU desktop from agenttools under the normal tester
+account. Install Python 3.11, py311-sqlite3, Firefox, Node.js and npm in
+the disposable guest. Set PYTHON and FIREFOX to the installed programs.
+For the keyboard test on Firefox 162, use the desktop's X11 session
+and xdotool. The FreeBSD QEMU desktop supplies both.
+From the project directory with each Node.js version first on the command
+search path, run the following in a Unix shell.
 
   export PYTHON=python3.11
+  export FIREFOX=firefox
   node --version
+  npm ci --ignore-scripts
+  npm run build
+  npm run package
+  npm run check
+
+When the guest lacks npm, run npm ci --ignore-scripts on the host. Include
+the resulting node_modules directory when transferring the checkout.
+The JavaScript build dependencies are portable. Set PYTHON and FIREFOX
+as above. Use these commands for the same build and checks.
+
+  node --version
+  node scripts/build.mjs
+  node scripts/build.mjs --check
+  "$PYTHON" scripts/package.py
   node scripts/build.mjs --check
   node --test
   "$PYTHON" -m unittest discover -s tests
   "$PYTHON" scripts/package.py --check
 
-Run the browser test on FreeBSD for changes to either part of the
-extension or to the package. Run the following from the project directory.
+Compare the generated installers with the originals. The packaging script
+uses a fixed list of members in sorted order with fixed dates and modes.
+A repeat build with the same tools should produce identical bytes. To
+verify the exact distributed archive, run the package check against the
+untouched candidate. It checks the ZIP integrity, checksum and the name
+and contents of each member. Test the distribution itself every time.
 
-  python3.11 tests/firefox_smoke.py
+For changes to the extension, helper or package, run these browser checks
+from the project directory on FreeBSD. Repeat them with the candidate ZIP.
+Extract the entire archive and copy all three scripts into a tests folder
+inside the extracted MMRPGS-3.0.2 folder. Run the same commands from that
+folder. Use the extension and helper supplied by the ZIP without rebuilding
+or copying any other program files into the extracted folder.
 
-For the distributed ZIP, extract it, copy tests/firefox_smoke.py into a
-tests directory inside the extracted MMRPGS version folder and run that
-copy. The test substitutes a local Music origin and a startup action in
-a disposable copy. Check that a missing list after 424 playlist IDs
-produces a warning with both report controls. Verify the copied text and
-the download against the preview without using the desktop clipboard.
-The test then makes a new playlist, deliberately rejects an edit,
-restarts Firefox, then uses all five tools. Inspect the printed requests.
-After restart the saved report must describe the failed edit. The
-first Music request must be the saved edit, followed by a
-Like, listening playlist creation and a read of that listening playlist.
-The test never needs a real account or saved Firefox profile.
+  "$PYTHON" tests/firefox_smoke.py
+  MMRPGS_DESKTOP_KEYS=1 "$PYTHON" tests/firefox_dashboard.py
+  "$PYTHON" tests/firefox_refresh.py
 
-To check a normal checkout with npm, run npm ci --ignore-scripts and
-npm run check. The latter recreates the ignored parsers, fixed error
-messages and icons before testing and comparing the package. For a new
-release, set the version in extension/manifest.json, update documentation
-and links, then run npm run build, npm run package and npm run check.
-Keep every generated installer and checksum with the matching sources.
-Exclude all private databases. Use MMRPGS_SCALE_TEST=1 for the large synthetic test described
-in the README. Keep that disk-intensive test separate from routine runs.
+Firefox 162 refuses WebDriver keystrokes on extension pages. The
+MMRPGS_DESKTOP_KEYS setting opens a visible test window and sends the
+keys through X11. Use a disposable desktop with DISPLAY set to its X11
+display. Leave the keyboard and mouse alone while the test runs. On a
+Firefox version that allows WebDriver keystrokes in extension pages,
+omit MMRPGS_DESKTOP_KEYS=1 to run without a visible window.
+
+Each script uses a disposable home directory, fresh Firefox profiles
+and a simulated Music website on the local computer. Only a temporary
+copy of the extension points to that site, opens the dashboard at startup
+and loads a script to operate its controls. Wait for navigation to finish
+and the named control to become available before each action.
+
+The first script checks a missing list after 424 playlist IDs. Compare
+the diagnostic preview with the text passed to the clipboard and download
+controls without changing the desktop clipboard. Reject an addition to a
+new playlist, restart Firefox and check the saved report. The first Music
+request after restart must be the saved edit, followed by a Like, private
+listening playlist creation and a read of that listening playlist. Reject
+any second collection or artist scan. The dashboard script modifies only
+its disposable helper to simulate a failed status read, refusal to store a
+report and disconnection. Check keyboard operation, local search, account
+changes and preservation of exports.
+
+The refresh script uses a real clock and a simulated service delay of
+0.25 seconds per request. Set MMRPGS_RESPONSE_SECONDS to increase the
+delay. Check 322 numbered playlists among 424 library entries. Fail three
+playlist reads, give playlist 35 all 3,300 entries and fail the first 24
+album requests. Verify 319 saved playlists at the first album request and
+321 after two recoveries. Inspect the saved database after each session.
+After restarting Firefox expect no Music requests until Resume refresh,
+then only the outstanding playlist and its album. Record actual elapsed
+time. Distinguish a shortened run from a full overnight test.
+
+Also verify a real 3.0.1 helper installation in a disposable home with a
+custom collection folder. Preserve a database and backup with unfinished
+work. Follow the README update procedure. Check version mismatches,
+a second account, the missing album choice, completed and draft scans,
+pending edits and the latest report. Restore the backup and confirm that
+no older operation repeats an edit. Uninstall and verify that the local
+collection and backups remain.
+
+On Linux, allow several gigabytes of free disk space. Run the separate
+scale test from the project directory.
+
+  MMRPGS_SCALE_TEST=1 python3.11 -m unittest discover -s tests -p test_database.py
+
+Measure the last playlist after reopening at 340 of 341, album work in
+small batches and local draws after reopening the database. Watch for
+repeated full scans near the end. Record the test versions, skips,
+failures, timing, archive digest and limits in the verification history.
 
 Use GitHub's release interface for publication. Check the draft target,
 version, asset names and SHA-256 digests before publishing an immutable
 release. Confirm the tag points to the exact tested commit, download
-both assets and compare their digests again before promotion.
+both public assets, compare their bytes and digests, and check the public
+README links before promotion. Never move a published tag.
 
 For packaging changes, verify that every installer builds from a clean
 checkout. The drag link, exported HTML and manual URL must agree, begin

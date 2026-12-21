@@ -115,8 +115,20 @@ class ImportTests(unittest.TestCase):
         create = self.call("prepare", job=job)
         self.reopen()
         self.assertEqual(self.call("status")["pending"], create)
+        # A new read can finish before the old creation reply is accounted
+        # for. Preserve both catalogs and the exact recovery record.
+        new_job = self.start(job)
+        self.call("stage", job=new_job, stage="release", item="MPRE_one", rows=[song(8)], albums=[])
+        self.assertIsNone(self.call("finish", job=new_job))
+        self.reopen()
+        status = self.call("status")
+        self.assertTrue(status["scan"]["finishedReading"])
+        self.assertEqual(status["last"]["id"], job)
+        self.assertEqual(status["pending"], create)
+        self.assertEqual(self.call("tracks", job=new_job)[0]["id"], song(8)["id"])
+        self.assertEqual(self.call("tracks", job=job)[0]["id"], song(4)["id"])
         with self.assertRaises(ValueError):
-            self.start(job)
+            self.call("artists", job=new_job, channels=[CHANNEL, "UC_other"])
         p = playlist(1)
         self.db.call("refresh.begin", dict(mode="add", playlists=[p]))
         self.db.call("refresh.playlist", dict(id=p["id"], owned=True, rows=[]))
@@ -125,7 +137,54 @@ class ImportTests(unittest.TestCase):
         add = self.call("prepare", job=job)
         self.assertEqual(add["id"], p["id"])
         self.call("rejected", job=job, token=add["token"])
-        self.assertEqual(self.call("prepare", job=job)["id"], p["id"])
+        retried = self.call("prepare", job=job)
+        self.assertEqual(retried["id"], p["id"])
+        self.call("rejected", job=job, token=retried["token"])
+        self.assertEqual(self.call("finish", job=new_job)["id"], new_job)
+        self.assertEqual(self.call("prepare", job=new_job)["ids"], [song(8)["id"]])
+
+    def test_scanning_and_reopening_before_the_first_collection_read(self):
+        self.reopen("new account")
+        saved = self.scan([song(0)])
+        self.reopen("new account")
+        self.assertFalse(self.call("status")["canAdd"])
+        self.assertEqual(self.call("status")["last"], saved)
+        with self.assertRaises(ValueError):
+            self.call("prepare", job=saved["id"])
+        self.assertIsNone(self.call("status")["pending"])
+        self.db.call("refresh.begin", dict(mode="all", playlists=[playlist(1)]))
+        self.db.call("refresh.playlist", dict(id="PL1", owned=True, rows=[song(0)]))
+        self.db.call("refresh.finish")
+        self.assertIsNone(self.call("prepare", job=saved["id"]))
+        self.assertEqual(self.call("status")["last"]["existing"], 1)
+
+    def test_persistent_failures_do_not_count_as_multiple_items(self):
+        job = self.start()
+        for attempt in range(3):
+            self.call("stage", job=job, stage="release", item="MPRE_one",
+                      error="Read failed.", reason="temporary", due=100 if attempt < 2 else 0)
+        self.reopen()
+        self.assertEqual(self.call("status")["scan"]["unfinished"], 1)
+        issue, = self.call("issues", job=job)
+        self.assertEqual((issue["failures"], issue["due"]), (3, 0))
+        self.call("skip", job=job)
+        last = self.call("finish", job=job)
+        self.assertEqual((last["releasesRead"], last["skipped"], last["unfinished"]), (0, 1, 0))
+        self.assertEqual(last["attempts"], 5)
+        self.assertEqual(last["recovered"], 0)
+        self.assertEqual(self.call("issues", job=job)[0]["skipped"], 1)
+
+    def test_late_errors_never_reopen_completed_work(self):
+        job = self.start()
+        self.call("stage", job=job, stage="release", item="MPRE_one", rows=[song(1)], albums=[])
+        for stage, item in (("input", 0), ("artist", CHANNEL), ("release", "MPRE_one"),
+                            ("release", "MPRE_unrequested")):
+            with self.assertRaises(ValueError):
+                self.call("stage", job=job, stage=stage, item=item, error="Read failed.")
+        self.reopen()
+        saved = self.call("finish", job=job)
+        self.assertEqual((saved["found"], saved["attempts"], saved["unfinished"]), (1, 3, 0))
+        self.assertEqual(self.call("issues", job=job), [])
 
     def test_lost_response_requires_an_explicit_read_of_the_same_playlist(self):
         p = playlist(1)

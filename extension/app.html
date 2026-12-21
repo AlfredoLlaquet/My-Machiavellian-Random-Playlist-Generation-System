@@ -21,7 +21,7 @@
   <main>
     <div class="heading">
       <span class="overline">YouTube Music</span>
-      <h1 id="page-title">Collection</h1>
+      <h1 id="page-title" tabindex="-1">Collection</h1>
     </div>
     <div id="start" class="card stack">
       <h2 id="start-title">Opening your saved collection…</h2>
@@ -29,18 +29,25 @@
       <div class="row" hidden id="reconnect"><button class="primary" id="retry">Reconnect</button>
       <a href="https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System#install-the-extension" target="_blank" rel="noopener">Installation guide</a></div>
     </div>
+    <div id="stale" class="card stack" hidden>
+      <h2>MMRPGS could not update these controls</h2>
+      <p>Check your saved progress before starting another operation. Reloading the controls reads only the copy on this computer.</p>
+      <div class="row"><button id="reload-controls" class="primary">Reload saved progress</button></div>
+    </div>
     <div id="sections" hidden></div>
   </main>
   <footer>
     <img alt="" width="20" height="20" id="signal" src="icons/activity.svg">
     <div class="status">
-      <div id="message" role="status" aria-live="polite">Starting MMRPGS…</div>
-      <div id="running-warning" role="status" hidden></div>
+      <div id="message" role="status" aria-atomic="true">Starting MMRPGS…</div>
+      <div id="running-warning" role="status" aria-atomic="true" hidden></div>
     </div>
     <div id="process" class="row" hidden>
-      <button id="pause">Pause</button>
-      <button id="stop" class="danger">Cancel</button>
+      <button id="pause" aria-describedby="message">Pause</button>
+      <button id="stop" class="danger" aria-describedby="stop-note">Cancel</button>
+      <span id="stop-note" hidden>Stop after outstanding requests finish. Completed changes stay in place.</span>
     </div>
+    <div id="report-storage" role="status" hidden>MMRPGS could not save the report. Copy or save it before closing this tab.</div>
     <div id="report-actions" class="row" hidden></div>
   </footer>
   <dialog id="diagnostic" aria-labelledby="report-title">

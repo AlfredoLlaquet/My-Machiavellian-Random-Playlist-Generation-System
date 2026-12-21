@@ -80,17 +80,69 @@ console.log((check ? "Verified " : "Built ") + tools.length + " installers in " 
 // so materialize them even when checking a fresh checkout against the archive.
 await buildCores();
 
-// Only exact, fixed error messages from our own source can appear in reports.
-// Never copy a site's message, a template containing a name or an arbitrary exception.
-const allowed = new Set();
-for (const name of ['app','connection','music','collection','imports','actions','cores']) {
+// A diagnostic report can repeat a fixed label from the program, never
+// a name, a page's own message or the result of a string interpolation.
+// Read the actual strings with the same parser that builds the bookmarklets.
+const labels = {
+  messages: new Set(), warningMessages: new Set(), counterNames: new Set(),
+  operationNames: new Set(), localCalls: new Set(['helper.version', 'imports.issues'])
+};
+function literal(node) {
+  if (node?.type === 'Literal' && typeof node.value === 'string') return node.value;
+  if (node?.type === 'BinaryExpression' && node.operator === '+') {
+    const left = literal(node.left), right = literal(node.right);
+    if (left && right) return left + right;
+  }
+}
+function collect(node, into, prefix = '') {
+  if (node?.type === 'ConditionalExpression') {
+    collect(node.consequent, into, prefix);
+    collect(node.alternate, into, prefix);
+    return;
+  }
+  const value = literal(node);
+  if (value && !/[\r\n]|Alfredo's/.test(value)) into.add(prefix + value);
+}
+function inspect(node, name) {
+  if (node.type === 'CallExpression' || node.type === 'NewExpression') {
+    const method = node.callee.name ?? node.callee.property?.name;
+    const [first, second] = node.arguments;
+    if (['Error','fail','problem','blocked'].includes(method)) collect(first, labels.messages);
+    if (name !== 'cores') {
+      if (['warn','notify'].includes(method)) collect(first, labels.warningMessages);
+      if (['run','button','newReport'].includes(method)) collect(first, labels.operationNames);
+      if (method === 'action' && name === 'actions') collect(second, labels.localCalls, 'actions.');
+      if (method === 'localPages' && name === 'imports') collect(second, labels.localCalls, 'imports.');
+      if (method === 'db') collect(first, labels.localCalls);
+    }
+  }
+  if (node.type === 'VariableDeclarator' && ['explanations','reasons'].includes(node.id.name))
+    for (const field of node.init?.properties || []) collect(field.value, labels.warningMessages);
+  if (name === 'connection' && node.type === 'AssignmentExpression' && node.left.name === 'stopped')
+    collect(node.right, labels.messages);
+  if (node.type === 'Property' && ['collection','actions','imports','albums','connection'].includes(name)
+      && /^[A-Z][A-Za-z0-9 ()-]{1,80}$/.test(literal(node.key) || '')) collect(node.key, labels.counterNames);
+  for (const child of Object.values(node)) {
+    if (Array.isArray(child)) {
+      for (const item of child) if (item?.type) inspect(item, name);
+    } else if (child?.type) inspect(child, name);
+  }
+}
+for (const name of ['app','connection','music','collection','albums','imports','actions','cores']) {
   const source = await readFile(new URL('extension/' + name + '.js', root), 'utf8');
-  const messages = /\b(?:Error|fail|problem|blocked)\(\s*(?:'([^'\\\r\n]+)'|"([^"\\\r\n]+)")\s*\)/gu;
-  for (const match of source.matchAll(messages)) allowed.add(match[1] || match[2]);
+  const {ast} = await minify(source, {module:true, compress:false, mangle:false, format:{ast:true, code:false}});
+  inspect(ast.to_mozilla_ast(), name);
+}
+for (const name of ['host','database','albums','imports','actions']) {
+  const source = await readFile(new URL('native/' + name + '.py', root), 'utf8');
+  // The helper also checks the literal against its own source before sending it.
+  const fixed = /(?:ValueError\(|,|message=)\s*"([A-Z][a-z]+ [^"\\\r\n{}]+\.)"\s*\)/gu;
+  for (const [,value] of source.matchAll(fixed)) if (!value.includes("Alfredo's")) labels.messages.add(value);
 }
 await writeFile(new URL('extension/report-messages.js', root),
-  '// Generated from fixed error messages by scripts/build.mjs.\nexport const messages = new Set(' +
-  JSON.stringify([...allowed].sort(), null, 2) + ');\n');
+  '// Generated from fixed labels by scripts/build.mjs.\n' +
+  Object.entries(labels).map(([name, values]) =>
+    'export const ' + name + ' = new Set(' + JSON.stringify([...values].sort(), null, 2) + ');\n').join(''));
 
 const icons = new URL("extension/icons/", root);
 const packageFolder = new URL("node_modules/lucide-static/", root);

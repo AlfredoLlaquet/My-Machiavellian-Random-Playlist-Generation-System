@@ -14,9 +14,10 @@ FILES = [
     "extension/manifest.json", "extension/record.svg", "extension/background.js",
     "extension/app.html", "extension/app.js", "extension/app.css", "extension/music.js",
     "extension/connection.js", "extension/collection.js", "extension/imports.js",
-    "extension/diagnostics.js", "extension/report-messages.js",
+    "extension/diagnostics.js", "extension/report-messages.js", "extension/albums.js",
     "extension/actions.js", "extension/cores.js", "extension/icons/LICENSE.txt",
     "native/install.py", "native/host.py", "native/database.py", "native/imports.py", "native/actions.py",
+    "native/albums.py",
 ]
 FILES.extend(f"extension/icons/{name}.svg" for name in (
     "library", "list-plus", "shuffle", "users", "copy-minus", "heart",
@@ -24,38 +25,82 @@ FILES.extend(f"extension/icons/{name}.svg" for name in (
 ))
 START = """MMRPGS {version} for Firefox
 
-Extract the entire folder and keep it. The extension runs from this folder.
-On FreeBSD 15.1, install python311 and py311-sqlite3 if needed. Open a terminal
-in the extracted MMRPGS-{version} folder. As your usual desktop user, run
+Install the helper once per version
+
+Close any open MMRPGS dashboards before updating. Extract the entire ZIP
+into its own folder. Keep the MMRPGS-{version} folder. Firefox loads the
+extension from there.
+
+On FreeBSD 15.1 you need Firefox and Python with SQLite support. If any
+are missing, run the following command as root in a terminal.
+
+    pkg install firefox python311 py311-sqlite3
+
+Now use your ordinary desktop login. Open a terminal in MMRPGS-{version},
+the folder containing START-HERE.txt, extension and native. Run
 
     python3.11 native/install.py
 
-To put the collection somewhere other than ~/MMRPGS, use this command instead
-and replace the example folder with your own.
+The installer prints the helper and collection locations. When updating,
+omit --directory to keep your current collection folder. On first opening
+an older database, the helper makes a safety copy before converting it.
+Allow room for the extra copy on disk.
+
+For a new installation, the default collection folder is ~/MMRPGS. To
+choose a different folder, replace the example path and run this command
+instead of the one above. Changing folders does not move an old collection.
 
     python3.11 native/install.py --directory "$HOME/Music/Collection"
 
-You only need to run the installer once per version. Firefox starts the helper.
-When updating from 3.0.0, close the old dashboard first and install the new
-helper as above. It will keep the existing database and folder setting.
-Remove the old temporary extension or restart Firefox before loading this one.
+Open the dashboard each time you start Firefox
 
-Each time you start Firefox, open about:debugging#/runtime/this-firefox
-and choose Load Temporary Add-on. Select extension/manifest.json inside the
-extracted folder. Open https://music.youtube.com/ and select your account.
-Click the MMRPGS record icon in the Extensions menu or on the toolbar.
-Leave that Music tab open while using the dashboard.
+1. Enter about:debugging#/runtime/this-firefox in the Firefox address bar.
+   If a previous MMRPGS version is still listed under Temporary Extensions,
+   click Remove beside that version.
+2. Choose Load Temporary Add-on and select extension/manifest.json in
+   MMRPGS-{version}.
+3. Open https://music.youtube.com/ and select the account you want to use.
+   When Music has loaded, click the MMRPGS record icon on the Firefox
+   toolbar or in the Extensions menu. Firefox opens the dashboard in
+   another tab and starts the helper automatically.
 
-The first time, choose Refresh entire collection in Collection.
-After that, MMRPGS uses your local copy until you request a refresh.
-Open Add Songs to resume an interrupted artist scan or the last additions.
-If Music cannot confirm that it returned every playlist, MMRPGS keeps the
-playlists it found and any previously saved ones. Read the warning when done.
-After a warning or error you can copy the diagnostic report or save it as
-a text file. Latest diagnostic report opens the last one for this account.
+You can close the terminal. Leave both tabs open and the computer awake
+while MMRPGS works. Closing Firefox stops the work. The saved results
+stay on your computer. Repeat steps 1 through 3 after restarting Firefox.
 
-Read the full instructions, including how to recover from an interrupted edit,
-at https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System
+Read your numbered playlists
+
+For a new collection, choose Refresh entire collection in Collection.
+MMRPGS recognizes names such as Alfredo's __I__ and Alfredo's __II__.
+Leave Read album credits for List Artists checked to include the credits.
+Reading them can take hours. Clear the checkbox to read them later.
+
+Already have a collection? MMRPGS uses your saved songs. You can pick up
+unfinished work without starting a new refresh. If an older refresh did
+not save your album choice, choose whether to read credits before resuming.
+Back up now is optional.
+
+If a playlist fails
+
+While the dashboard shows progress or an automatic wait, let it work.
+MMRPGS saves each complete playlist, keeps earlier copies when a read
+fails and retries temporary failures. Even if several reads fail, the
+requested album work starts after the first pass through the playlists.
+An incomplete library list leaves previously saved playlists in place.
+
+Pause and Resume control the current run. Cancel stops the run and keeps
+your progress. When the run stops, open Collection. Resume refresh retries
+unfinished playlists and continues any requested credits. Read missing
+album credits works separately without reading playlists. End refresh
+discards the remaining refresh instructions and keeps completed results.
+
+After a warning or error, choose View report. To share the report, use
+Copy diagnostic report or Save diagnostic report as a text file. MMRPGS
+sends nothing automatically. Latest diagnostic report opens the last
+report saved for this account.
+
+For the five tools and their recovery controls, see the full guide at
+https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/blob/v{version}/README.md
 """
 
 
@@ -66,6 +111,9 @@ def main():
     version = json.loads((ROOT / "extension/manifest.json").read_text())["version"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise SystemExit("Set the three numeric parts of the extension version before packaging.")
+    helper = (ROOT / "native/host.py").read_text(encoding="utf-8")
+    if re.findall(r'^VERSION = "([^"]+)"$', helper, re.MULTILINE) != [version]:
+        raise SystemExit("Set the same version in native/host.py and extension/manifest.json.")
     folder = f"MMRPGS-{version}"
     path = ROOT / "installers" / (folder + ".zip")
     checksum = path.with_suffix(".zip.sha256")
