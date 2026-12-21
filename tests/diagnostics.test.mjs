@@ -6,7 +6,7 @@ import {connectMusic, connectDatabase} from '../extension/connection.js';
 import {scanArtists} from '../extension/imports.js';
 import {nativeFixture} from './native-fixture.mjs';
 
-const environment = {app:'3.0.2', firefox:'162.0.2', os:'freebsd'};
+const environment = {app:'3.0.3', firefox:'162.0.2', os:'freebsd'};
 const secret = 'never-copy-this';
 const reply = result => ({ok:true, metadata:{status:200}, result});
 const makeLog = () => createReport('Collection', 'Refresh entire collection', environment);
@@ -134,7 +134,7 @@ test('Private labels, disguised helper errors and hostile saved warnings stay ou
   assert.equal(checkedReport(text), text);
   const injected = [
     'Operation: ' + name, name + ': 2', 'Last local operation: actions.' + name,
-    'HTTP 403 ' + name, 'Version: 3.0.2 ' + name, '#31 · player · attempt 1 · 4 ms · error ' + name,
+    'HTTP 403 ' + name, 'Version: 3.0.3 ' + name, '#31 · player · attempt 1 · 4 ms · error ' + name,
     'Error. ' + name + '. The original wording was omitted to avoid sharing private information.',
     'Extension source lines: ' + name + '/app.js:8', name, name + 'Error'
   ];
@@ -271,4 +271,18 @@ test('All recognized warning types fit the helper even with long reply summaries
   assert.match(text,/Some details were omitted/);
   assert.doesNotMatch(text,/never-copy-this/);
   assert.equal(checkedReport(text),text);
+});
+
+test('a saved Random Songs report describes the rating lookup without identifying the songs or account', () => {
+  const log = createReport('Random Songs', 'Create playlist', environment);
+  log.music('music/get_queue', {videoIds:[secret]}, {}, 0, 7,
+    reply({queueDatas:[{videoId:secret, likeStatus:'DISLIKE'}]}));
+  log.progress({'Ratings read':1, 'Disliked songs skipped':1});
+  log.database('actions.sampleRatings');
+  const text = log.render('Finished with warnings');
+  assert.match(text, /music\/get_queue .*queueDatas array of 1/);
+  assert.match(text, /Disliked songs skipped: 1/);
+  assert.match(text, /Last local operation: actions.sampleRatings/);
+  assert.doesNotMatch(text, /never-copy-this|DISLIKE|videoId|likeStatus/);
+  assert.equal(checkedReport(text), text);
 });

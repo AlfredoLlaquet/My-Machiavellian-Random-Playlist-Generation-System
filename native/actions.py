@@ -171,10 +171,55 @@ def draw(db, data):
     preferred = dict.fromkeys(data.get("preferred", []))
     if len(preferred) > count or not all(map(valid_video, excluded | preferred.keys())):
         raise ValueError("The previous playback results are invalid.")
+    return select_songs(db, count, limit, excluded, preferred)
+
+
+def sample_ratings(db, data):
+    rows = data.get("ratings")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 50:
+        raise ValueError("Save between 1 and 50 song ratings at a time.")
+    ratings = {}
+    for row in rows:
+        if (not isinstance(row, dict) or not valid_video(row.get("id")) or row["id"] in ratings
+                or row.get("rating") not in ("like", "dislike", "unrated")):
+            raise ValueError("The song ratings are incomplete or repeated. No ratings were saved.")
+        ratings[row["id"]] = row["rating"]
+    db.save_ratings(ratings)
+
+
+def sample_replacements(db, data):
+    # Zero means Firefox has finished looking. Count the artists for the
+    # actual playlist after leaving out any final dislikes.
+    count = data.get("count")
+    if type(count) is not int or not 0 <= count <= 50:
+        raise ValueError("Choose up to 50 replacement songs at a time.")
+    limit = integer(data.get("limit"), 5000)
+    retained, rejected = data.get("ids"), data.get("rejected", [])
+    if (not isinstance(retained, list) or not isinstance(rejected, list) or len(retained) + count > 5000
+            or not all(map(valid_video, retained)) or not all(map(valid_video, rejected))
+            or len(set(retained)) != len(retained)):
+        raise ValueError("The selection is invalid. No replacement songs were chosen.")
+    result = select_songs(db, count, limit, set(retained).union(rejected), {}, retained)
+    return {"ids": result["ids"], "highest": result["highest"]}
+
+
+def select_songs(db, count, limit, excluded, preferred, retained=None):
     size = db.db.execute("SELECT coalesce(max(slot),0) FROM pool").fetchone()[0]
-    if size < count:
+    if retained is None and size < count:
         raise ValueError(f"Only {size:,} distinct eligible songs are available. Nothing was created.")
     update_quotas(db.db)
+    # A replacement must respect the artists on both sides of the gap,
+    # including songs already sent and songs reserved for a later batch.
+    fixed = Counter()
+    if retained:
+        for start in range(0, len(retained), 400):
+            batch = retained[start:start + 400]
+            for groups, in db.db.execute(f"""SELECT a.groups FROM songs s
+                    JOIN action_credits a ON a.value=s.artists
+                    WHERE s.id IN ({','.join('?' * len(batch))})""", batch):
+                fixed.update(json.loads(groups))
+    if not count:
+        return dict(ids=[], highest=max(fixed.values(), default=0))
     best, extras = [], []
     for attempt in range(1, 4):
         # A duet can use the last place for both artists. Carry forward
@@ -185,7 +230,7 @@ def draw(db, data):
         if attempt == 3:
             preferred = {video: None for video, groups in extras if len(groups) == 1}
         selected, deferred = [], []
-        totals = Counter()
+        totals = fixed.copy()
         collaborations = False
         for video, groups in candidates(db.db, size, preferred):
             if video in excluded or not groups:
@@ -202,8 +247,12 @@ def draw(db, data):
             if len(selected) == count:
                 break
         if len(selected) + len(deferred) < count:
-            raise ValueError("Too few eligible songs remain. No playlist was created.")
-        if len(selected) > len(best):
+            if retained is None:
+                raise ValueError("Too few eligible songs remain. No playlist was created.")
+            # Use every remaining replacement, even if the playlist will be short.
+            best, extras = selected, deferred
+            break
+        if attempt == 1 or len(selected) > len(best):
             best, extras = selected, deferred
         if len(best) == count or not collaborations:
             break
@@ -211,8 +260,8 @@ def draw(db, data):
     relaxed = len(best) < count
     best.extend(extras[:count - len(best)])
     random.shuffle(best)
-    counts = Counter(k for _, groups in best for k in groups)
-    return dict(ids=[video for video, _ in best], limit=limit, highest=max(counts.values()),
+    fixed.update(k for _, groups in best for k in groups)
+    return dict(ids=[video for video, _ in best], limit=limit, highest=max(fixed.values(), default=0),
                 relaxed=relaxed, passes=attempt, eligible=size)
 
 
@@ -249,7 +298,7 @@ def sample_job(db, overview=False):
             or not 0 <= job["confirmed"] <= job["sent"] <= min(len(ids), job["confirmed"] + 50)):
         raise ValueError("The saved listening playlist is incomplete. No songs were added.")
     if job["destination"] is None:
-        if job["confirmed"] or job["sent"] != min(50, len(ids)):
+        if job["confirmed"] or not job["sent"]:
             raise ValueError("The saved creation request is incomplete. Check your playlists in YouTube Music.")
     else:
         try:
@@ -293,12 +342,39 @@ def start_sample(db, data):
         db.db.execute("SELECT 1 FROM pool WHERE video=?", (v,)).fetchone() for v in data["ids"]
     ):
         raise ValueError("An ineligible song was selected. Draw a new selection.")
-    summary = {k: data[k] for k in ("limit", "highest", "eligible", "rejected", "failedChecks")
+    summary = {k: data[k] for k in ("limit", "highest", "eligible", "rejected", "failedChecks", "disliked", "requested")
                if type(data.get(k)) is int and data[k] >= 0}
+    summary.setdefault("requested", len(data["ids"]))
+    summary.setdefault("disliked", 0)
+    maximum = min(len(data["ids"]), 50)
+    sent = integer(data.get("firstCount", maximum), maximum)
     db.set("actions.sample", dict(key=secrets.token_hex(12), title=title, ids=data["ids"],
                                   sources=[p["id"] for p in db.playlists()], destination=None,
-                                  confirmed=0, sent=min(len(data["ids"]), 50), sequence=0, summary=summary))
+                                  confirmed=0, sent=sent, sequence=0, summary=summary,
+                                  checkPlayback=data.get("checkPlayback") is True))
     return sample_job(db)
+
+
+def reserve_sample_batch(db, job, data):
+    """Save exactly the songs Firefox checked before it asks Music to add them."""
+    start = job["confirmed"]
+    remaining = len(job["ids"]) - start
+    # When every song in a group was disliked and no replacement exists,
+    # Firefox can skip the group and prepare the following songs instead.
+    replaced = integer(data.get("replacedCount", min(50, remaining)), remaining)
+    batch = data["batch"]
+    if (not isinstance(batch, list) or len(batch) > min(50, replaced) or not all(map(valid_video, batch))
+            or (not batch and (not start or replaced != remaining))):
+        raise ValueError("The next group of songs is invalid. No songs were added.")
+    previous = job["ids"][start:start + replaced]
+    new = set(batch).difference(previous)
+    if any(not db.db.execute("SELECT 1 FROM pool WHERE video=?", (v,)).fetchone() for v in new):
+        raise ValueError("A replacement song is no longer eligible. No songs were added.")
+    job["ids"][start:start + replaced] = batch
+    job["sent"] = start + len(batch)
+    summary = data.get("summary", {})
+    job.setdefault("summary", {}).update({k: summary[k] for k in ("highest", "disliked", "failedChecks", "rejected")
+                                          if type(summary.get(k)) is int and summary[k] >= 0})
 
 
 def advance_sample(db, data):
@@ -306,10 +382,15 @@ def advance_sample(db, data):
     if (not job or job["key"] != data["key"] or
             data.get("sequence", job["sequence"]) != job["sequence"]):
         raise ValueError("The saved listening playlist changed.")
+    if "batch" in data and (data.get("sequence") != job["sequence"] or data.get("acknowledged")
+                            or data.get("complete") or (job["destination"] is None and not data.get("retryCreation"))):
+        raise ValueError("The saved selection cannot be changed while an edit is unconfirmed.")
     if job["destination"] is None:
         if data.get("retryCreation"):
             if not job.pop("creationReady", False):
                 raise ValueError("Creation may have succeeded. Check the playlist in YouTube Music.")
+            if "batch" in data:
+                reserve_sample_batch(db, job, data)
         elif job.get("creationReady"):
             raise ValueError("Choose Create saved playlist to send the selection.")
         elif data.get("refused"):
@@ -336,7 +417,10 @@ def advance_sample(db, data):
         if data.get("acknowledged") and confirmed != job["sent"]:
             raise ValueError("The addition does not match the saved batch.")
         job["confirmed"] = confirmed
-        job["sent"] = confirmed if data.get("acknowledged") else min(len(job["ids"]), confirmed + 50)
+        if "batch" in data:
+            reserve_sample_batch(db, job, data)
+        else:
+            job["sent"] = confirmed if data.get("acknowledged") else min(len(job["ids"]), confirmed + 50)
         if data.get("complete") and confirmed == len(job["ids"]):
             db.set("actions.sample", None)
             return
@@ -977,6 +1061,7 @@ def record_like(db, data):
 
 COMMANDS = {
     "draw": draw, "sampleStatus": sample_status, "sampleStart": start_sample, "sampleAdvance": advance_sample,
+    "sampleRatings": sample_ratings, "sampleReplacements": sample_replacements,
     "list": artist_list, "artists": artist_page, "subscribed": subscribed,
     "artistStatus": artist_status, "subscriptionStart": start_subscription,
     "subscriptionFinish": finish_subscription, "pendingSubscriptions": pending_subscriptions,

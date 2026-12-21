@@ -3,9 +3,9 @@
 import {messages, warningMessages, operationNames, localCalls, counterNames} from './report-messages.js';
 import {editProblem, hasErrorAlert} from './connection.js';
 
-const routes = new Set(['browse', 'search', 'player', 'playlist/create', 'browse/edit_playlist',
+const routes = new Set(['browse', 'search', 'player', 'music/get_queue', 'playlist/create', 'browse/edit_playlist',
   'like/like', 'subscription/subscribe']);
-const sources = /\b(?:app|music|actions|albums|imports|collection|connection|diagnostics|cores)\.js:\d{1,6}(?::\d{1,5})?\b/g;
+const sources = /\b(?:app|music|actions|ratings|albums|imports|collection|connection|diagnostics|cores)\.js:\d{1,6}(?::\d{1,5})?\b/g;
 const errorTypes = new Set(['Error','TypeError','RangeError','SyntaxError','ReferenceError','AbortError',
   'NetworkError','NotAllowedError','TimeoutError','SecurityError','InvalidStateError','DataError']);
 const helperErrors = new Set(['ValueError','TypeError','OperationalError','DatabaseError','IntegrityError',
@@ -55,7 +55,7 @@ export function describeReply(json) {
   const fields = [];
   if (json.status !== undefined) fields.push('status ' + (
     ['STATUS_SUCCEEDED','STATUS_FAILED','STATUS_ERROR'].includes(json.status) ? json.status : 'unrecognized'));
-  for (const key of ['contents','header','alerts','error','playlistEditResults','actions','playabilityStatus']) {
+  for (const key of ['contents','queueDatas','header','alerts','error','playlistEditResults','actions','playabilityStatus']) {
     if (key in json) fields.push(key + ' ' + describe(json[key]));
   }
   if (json.contents) describeLists(json.contents, fields);
@@ -157,7 +157,7 @@ function lines(counters) {
 // Backups can carry reports and library warnings written by an older
 // extension. Check them again before sharing, without editing the backup.
 const replyTypes = /^(?:missing|null|array of \d{1,10}|object|boolean|number|string|undefined|symbol|bigint|function)$/;
-const replyFields = new Set(['contents','header','alerts','error','playlistEditResults','actions',
+const replyFields = new Set(['contents','queueDatas','header','alerts','error','playlistEditResults','actions',
   'playabilityStatus','playlistId','continuationContents','onResponseReceivedActions',
   'onResponseReceivedEndpoints','onResponseReceivedCommands','items','continuations','continuationItems','targetId']);
 const replyPhrases = new Set(['Not sent','Failed','Unreadable JSON','Empty object','No recognized result fields',
@@ -224,7 +224,7 @@ const stages = {
   actions:'Using saved songs', diagnostics:'Reading the saved report', dashboard:'Opening the dashboard',
   starting:'Starting the operation',
   library:'Finding playlists', playlist:'Reading a playlist', artist:'Reading an artist or release',
-  player:'Checking playback', 'playlist/create':'Creating a playlist', 'browse/edit_playlist':'Updating a playlist',
+  'music/get_queue':'Checking song ratings', player:'Checking playback', 'playlist/create':'Creating a playlist', 'browse/edit_playlist':'Updating a playlist',
   'like/like':'Sending a Like', 'subscription/subscribe':'Subscribing to an artist'
 };
 function knownLine(line) {

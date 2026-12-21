@@ -16,6 +16,10 @@ const track = (n, fields = {}) => ({
 });
 const options = (count, checkPlayback = false) => ({ title, count, percent: 100, checkPlayback });
 const rows = count => Array.from({ length: count }, (_, n) => track(n));
+const queueRow = (videoId, likeStatus) => ({ content: { playlistPanelVideoRenderer: { videoId, likeStatus } } });
+const ratings = (ids, disliked) => ({
+  queueDatas: ids.map(id => queueRow(id, id === disliked ? 'DISLIKE' : 'INDIFFERENT'))
+});
 
 async function collection(t, songs, unfinished = false) {
   const ui = await nativeFixture(t, { initialize: false });
@@ -43,6 +47,182 @@ function playlist(ids, { owned = true, name = title, headerId = destination, cou
   return { header, contents: { musicPlaylistShelfRenderer: { playlistId: destination, contents } } };
 }
 
+// Keep the request history outside the simulated lookup. A failed assertion
+// inside a lookup would look like a network failure that the app can ignore.
+function listeningSession(ui, lookup, playback) {
+  const songs = [], checks = [], writes = [], plays = [], reads = [];
+  ui.post = async (endpoint, body) => {
+    if (endpoint === 'music/get_queue') {
+      checks.push([...body.videoIds]);
+      return lookup(body.videoIds, checks.length);
+    }
+    if (endpoint === 'player') {
+      plays.push(body.videoId);
+      return playback(body.videoId, plays.length);
+    }
+    if (endpoint === 'browse') {
+      assert.deepEqual(body, { browseId: 'VL' + destination });
+      reads.push(songs.length);
+      return playlist(songs);
+    }
+    const creating = endpoint === 'playlist/create';
+    if (!creating) {
+      assert.equal(endpoint, 'browse/edit_playlist');
+      assert.equal(body.playlistId, destination);
+    }
+    const ids = creating ? body.videoIds : body.actions.map(entry => entry.addedVideoId);
+    const saved = await ui.db('actions.sample');
+    assert.ok(ids.length > 0 && ids.length <= 50);
+    assert.deepEqual(saved.ids.slice(0, saved.confirmed), songs);
+    assert.deepEqual(saved.ids.slice(saved.confirmed, saved.sent), ids);
+    writes.push([...ids]);
+    songs.push(...ids);
+    return creating ? { playlistId: destination } : { status: 'STATUS_SUCCEEDED' };
+  };
+  return { songs, checks, writes, plays, reads };
+}
+
+test('a live dislike overrides a saved Like, and the replacement respects playback and artist limits', async t => {
+  const tracks = rows(6).map((song, i) => ({
+    ...song, artists: [i < 3 ? artist : collaborator], rating: 'like'
+  }));
+  const ui = await collection(t, [...tracks, ...tracks]);
+  const { songs, checks, plays } = listeningSession(ui, (ids, call) => {
+    if (call > 1) return ratings(ids);
+    const videoId = ids[0];
+    const button = { likeStatus: 'DISLIKE', target: { videoId } };
+    const row = { videoId, menu: { menuRenderer: { topLevelButtons: [{ likeButtonRenderer: button }] } } };
+    return { queueDatas: [queueRow(ids[1], 'LIKE'), { content: { playlistPanelVideoWrapperRenderer: {
+      primaryRenderer: { playlistPanelVideoRenderer: row }
+    } } }] };
+  }, (_, call) => ({
+    playabilityStatus: call === 3 ? { status: 'UNPLAYABLE', reason: 'Removed' } : { status: 'OK' }
+  }));
+  const result = await createListeningPlaylist(ui, { ...options(2, true), percent: 50 });
+  assert.deepEqual(checks.map(batch => batch.length), [2, 1]);
+  const [disliked, kept] = checks[0], [replacement] = checks[1];
+  assert.equal(plays.length, 4);
+  assert.equal(new Set(plays).size, 4);
+  assert.deepEqual(new Set(plays.slice(0, 2)), new Set([disliked, kept]));
+  assert.equal(plays[3], replacement);
+  assert.deepEqual(new Set(songs), new Set([kept, replacement]));
+  assert.equal(new Set(songs.map(id => tracks[Number(id)].artists[0].id)).size, 2);
+  assert.equal(result.selection.disliked, 1);
+  assert.equal(result.selection.rejected, 1);
+  await ui.restart();
+  const saved = (await ui.db('collection.search')).rows;
+  for (const [video, rating] of [[disliked, 'dislike'], [kept, 'like'], [replacement, 'unrated']]) {
+    assert.deepEqual(saved.filter(row => row.video === video).map(row => row.rating), [rating, rating]);
+  }
+  assert.equal((await ui.db('actions.sampleStatus')).eligible, 5);
+  assert.ok(!(await drawSongs(ui, options(5))).ids.includes(disliked));
+});
+
+test('a replacement that is itself disliked never reaches the playlist', async t => {
+  const ui = await collection(t, rows(4));
+  const { songs, checks } = listeningSession(ui, (ids, call) => ratings(ids, call < 3 ? ids[0] : undefined));
+  const result = await createListeningPlaylist(ui, options(2));
+  assert.deepEqual(checks.map(batch => batch.length), [2, 1, 1]);
+  assert.equal(new Set(checks.flat()).size, 4);
+  assert.deepEqual(new Set(songs), new Set([checks[0][1], checks[2][0]]));
+  assert.equal(result.selection.disliked, 2);
+});
+
+test('only clear ratings for the requested songs update the saved collection', async t => {
+  const tracks = rows(5).map((song, i) => ({ ...song, rating: i ? 'like' : 'unrated' }));
+  const ui = await collection(t, tracks);
+  const ids = tracks.map(track => track.id);
+  const { songs, checks } = listeningSession(ui, () => ({ queueDatas: [
+    queueRow(ids[1], 'INDIFFERENT'), queueRow(ids[0], 'LIKE'), queueRow(track(99).id, 'DISLIKE'),
+    queueRow(ids[2], 'DISLIKE'), queueRow(ids[2], 'LIKE'), null,
+    { content: { playlistPanelVideoRenderer: { videoId: ids[3], menu: { menuRenderer: { items: [
+      { menuServiceItemRenderer: { serviceEndpoint: { likeEndpoint: {
+        target: { videoId: ids[3] }, status: 'DISLIKE'
+      } } } }
+    ] } } } } }
+    // The fifth song has no row at all.
+  ] }));
+  await createListeningPlaylist(ui, options(5));
+  assert.deepEqual(checks, [songs]);
+  assert.deepEqual(new Set(songs), new Set(ids));
+  assert.deepEqual((await ui.db('collection.search')).rows.map(row => row.rating),
+    ['like', 'unrated', 'like', 'like', 'like']);
+  assert.deepEqual(ui.waits, []);
+});
+
+test('a failed rating lookup neither retries nor delays a full playlist', async t => {
+  const ui = await collection(t, rows(105));
+  const { songs, checks, writes } = listeningSession(ui, () => {
+    throw Object.assign(Error('Service unavailable.'), { httpStatus: 503 });
+  });
+  const result = await createListeningPlaylist(ui, options(105));
+  assert.deepEqual(checks, [writes[0]]);
+  assert.deepEqual(writes.map(ids => ids.length), [50, 50, 5]);
+  assert.equal(new Set(songs).size, 105);
+  assert.equal(result.count, 105);
+  assert.deepEqual(ui.waits, []);
+  assert.equal(await ui.db('actions.sample'), null);
+});
+
+test('a changed account or cancellation during a rating lookup still prevents the edit', async t => {
+  for (const reason of [{ fatal: true }, { canceled: true }]) {
+    const ui = await collection(t, rows(2));
+    const { checks, writes } = listeningSession(ui, () => { throw Object.assign(Error('Stopped.'), reason); });
+    await assert.rejects(createListeningPlaylist(ui, options(2)), /Stopped/);
+    assert.equal(checks.length, 1);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test('cancel after a rating reply, restart, and check only the songs still missing', async t => {
+  const ui = await collection(t, rows(53));
+  let canceled = false;
+  ui.checkpoint = () => {
+    if (canceled) throw Object.assign(Error('Stopped.'), { canceled: true, unsent: true });
+  };
+  const { songs, checks, writes } = listeningSession(ui, (ids, call) => {
+    if (call === 2) canceled = true;
+    return ratings(ids, call === 3 ? ids[0] : undefined);
+  });
+  await assert.rejects(createListeningPlaylist(ui, options(52)), /Stopped/);
+  assert.deepEqual(writes, [checks[0]]);
+  assert.equal(songs.length, 50);
+  canceled = false;
+  await ui.restart();
+  const saved = await ui.db('actions.sample');
+  await finishListeningPlaylist(ui, saved.key);
+  assert.deepEqual(checks[2], saved.ids.slice(50));
+  assert.deepEqual(checks[2], checks[1]);
+  assert.deepEqual(songs.slice(0, 50), saved.ids.slice(0, 50));
+  assert.ok(!songs.includes(checks[2][0]));
+  assert.equal(new Set(songs).size, 52);
+  assert.equal(await ui.db('actions.sample'), null);
+});
+
+for (const count of [51, 101]) {
+  test('a final dislike in a draw of ' + count + ' songs preserves and verifies earlier additions', async t => {
+    const ui = await collection(t, rows(count));
+    const { checks, writes, reads } = listeningSession(ui, ids => ratings(ids, ids.length === 1 ? ids[0] : undefined));
+    const result = await createListeningPlaylist(ui, options(count));
+    assert.deepEqual(checks.map(batch => batch.length), count === 51 ? [50, 1] : [50, 50, 1]);
+    assert.deepEqual(writes, checks.slice(0, -1));
+    assert.equal(reads[0], 50);
+    assert.equal(reads.at(-1), count - 1);
+    assert.equal(result.count, count - 1);
+    assert.equal(result.selection.disliked, 1);
+    assert.equal(await ui.db('actions.sample'), null);
+  });
+}
+
+test('when replacements run out, artist counts describe only the songs that made the playlist', async t => {
+  const ui = await collection(t, rows(7));
+  const { checks, songs } = listeningSession(ui, ids => ratings(ids, ids[0]));
+  const result = await createListeningPlaylist(ui, options(2));
+  assert.deepEqual(checks.map(batch => batch.length), [2, 1, 1, 1]);
+  assert.deepEqual(songs, [checks[0][1]]);
+  assert.equal(result.selection.highest, 1);
+});
+
 test('an unfinished first refresh permits local selections and protects even an unread playlist', async t => {
   const ui = await collection(t, rows(3), true);
   await ui.restart();
@@ -53,6 +233,7 @@ test('an unfinished first refresh permits local selections and protects even an 
   const requests = [];
   ui.post = (endpoint, body) => {
     requests.push(endpoint);
+    if (endpoint === 'music/get_queue') return ratings(body.videoIds);
     return { playlistId: other.id };
   };
   await assert.rejects(createListeningPlaylist(ui, options(2)), /safely/);
@@ -62,7 +243,7 @@ test('an unfinished first refresh permits local selections and protects even an 
   await assert.rejects(checkListeningPlaylist(ui, pending, other.id), /unsafe/);
   await assert.rejects(checkListeningPlaylist(ui, pending, 'VL' + other.id), /unsafe/);
   await assert.rejects(createListeningPlaylist(ui, options(1, true)), /discard/);
-  assert.deepEqual(requests, ['playlist/create']);
+  assert.deepEqual(requests, ['music/get_queue', 'playlist/create']);
 });
 
 test('a duet cannot force an avoidable relaxation after playback or across alias credits', async t => {
@@ -139,8 +320,12 @@ test('repeated malformed playback responses cannot cause a request for every son
 test('a lost creation reply needs an explicit address and matching ownership, title and ordered songs', async t => {
   const ui = await collection(t, rows(51));
   let created = 0, additions = 0;
-  const songs = [];
+  const songs = [], checks = [];
   ui.post = async (endpoint, body) => {
+    if (endpoint === 'music/get_queue') {
+      checks.push(body.videoIds);
+      return ratings(body.videoIds);
+    }
     assert.equal(endpoint, 'playlist/create');
     const saved = await ui.db('actions.sample');
     assert.deepEqual(saved.ids.slice(0, 50), body.videoIds);
@@ -172,6 +357,10 @@ test('a lost creation reply needs an explicit address and matching ownership, ti
     assert.deepEqual(await ui.db('actions.sample'), job);
   }
   ui.post = (endpoint, body) => {
+    if (endpoint === 'music/get_queue') {
+      checks.push(body.videoIds);
+      return ratings(body.videoIds);
+    }
     if (endpoint === 'browse') {
       assert.deepEqual(body, { browseId: 'VL' + destination });
       return playlist(songs);
@@ -184,8 +373,10 @@ test('a lost creation reply needs an explicit address and matching ownership, ti
   };
   await checkListeningPlaylist(ui, job, address);
   assert.equal(additions, 0);
+  assert.deepEqual(checks, [job.ids.slice(0, 50)]);
   await ui.restart();
   await finishListeningPlaylist(ui, job.key);
+  assert.deepEqual(checks, [job.ids.slice(0, 50), job.ids.slice(50)]);
   assert.deepEqual(songs, job.ids);
   assert.equal(created, 1);
   assert.equal(additions, 1);
@@ -196,6 +387,7 @@ test('only an unsent or definitely refused creation permits trying the same save
   let attempts = 0;
   let songs;
   ui.post = (endpoint, body) => {
+    if (endpoint === 'music/get_queue') return ratings(body.videoIds);
     if (endpoint === 'browse') return playlist(songs);
     assert.equal(endpoint, 'playlist/create');
     if (++attempts === 1) {
@@ -223,12 +415,66 @@ test('only an unsent or definitely refused creation permits trying the same save
   assert.equal(attempts, 3);
 });
 
+test('Create saved playlist checks for a new dislike after Music refused the first creation', async t => {
+  const ui = await collection(t, rows(4));
+  ui.post = (endpoint, body) => {
+    if (endpoint === 'music/get_queue') return ratings(body.videoIds);
+    assert.equal(endpoint, 'playlist/create');
+    throw Object.assign(Error('Refused.'), { definite: true });
+  };
+  await assert.rejects(createListeningPlaylist(ui, options(3)), /Refused/);
+  await ui.restart();
+  const job = await ui.db('actions.sample');
+  const disliked = job.ids[1];
+  const { checks, songs } = listeningSession(ui, ids => ratings(ids, disliked));
+  await createSavedPlaylist(ui, job);
+  assert.deepEqual(checks[0], job.ids);
+  assert.equal(checks.length, 2);
+  assert.equal(new Set(checks.flat()).size, 4);
+  assert.equal(songs.length, 3);
+  assert.ok(!songs.includes(disliked));
+  assert.deepEqual(songs.filter(id => job.ids.includes(id)), [job.ids[0], job.ids[2]]);
+});
+
+test('Finish saved playlist replaces newly disliked songs only after checking what Music already added', async t => {
+  const ui = await collection(t, rows(55));
+  const prefix = [];
+  ui.post = (endpoint, body) => {
+    if (endpoint === 'music/get_queue') return ratings(body.videoIds);
+    if (endpoint === 'playlist/create') {
+      prefix.push(...body.videoIds);
+      return { playlistId: destination };
+    }
+    if (endpoint === 'browse') return playlist(prefix);
+    assert.equal(endpoint, 'browse/edit_playlist');
+    prefix.push(body.actions[0].addedVideoId);
+    throw Error('Lost reply.');
+  };
+  await assert.rejects(createListeningPlaylist(ui, options(54)), /Lost reply/);
+  await ui.restart();
+  const original = await ui.db('actions.sample');
+  const disliked = original.ids[52];
+  const { checks, songs, writes } = listeningSession(ui, ids => ratings(ids, disliked));
+  songs.push(...prefix);
+  const result = await finishListeningPlaylist(ui, original.key);
+  assert.deepEqual(checks[0], original.ids.slice(51));
+  assert.equal(checks.length, 2);
+  assert.equal(new Set([...prefix, ...checks.flat()]).size, 55);
+  assert.deepEqual(songs.slice(0, 51), prefix);
+  assert.deepEqual(writes, [songs.slice(51)]);
+  assert.ok(!songs.includes(disliked));
+  assert.equal(new Set(songs).size, 54);
+  assert.equal(result.selection.disliked, 1);
+  assert.equal(await ui.db('actions.sample'), null);
+});
+
 test('a delayed final batch after a lost reply must become visible before sending anything else', async t => {
   const ui = await collection(t, rows(60));
   let requests = 0;
   let stale = true;
   const songs = [];
   ui.post = (endpoint, body) => {
+    if (endpoint === 'music/get_queue') return ratings(body.videoIds);
     if (endpoint === 'playlist/create') {
       songs.push(...body.videoIds);
       return { playlistId: destination };
@@ -259,6 +505,7 @@ test('a private playlist created with only part of its first group receives the 
   const ui = await collection(t, rows(55));
   const songs = [], edits = [];
   ui.post = async (endpoint, body) => {
+    if (endpoint === 'music/get_queue') return ratings(body.videoIds);
     if (endpoint === 'playlist/create') {
       songs.push(...body.videoIds.slice(0, 3));
       return { playlistId: destination };
@@ -301,6 +548,7 @@ test('a conflicting addition reply leaves its exact batch available for a read a
   let additions = 0;
   const songs = [];
   ui.post = (endpoint, body) => {
+    if (endpoint === 'music/get_queue') return ratings(body.videoIds);
     if (endpoint === 'playlist/create') {
       songs.push(...body.videoIds);
       return { playlistId: destination };

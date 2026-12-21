@@ -55,6 +55,58 @@ test('an explicit error alert does not count as a successful Like or trigger ver
   assert.deepEqual(ui.calls.map(call => call.endpoint), ['like/like']);
 });
 
+const queue = 'music/get_queue';
+const batch = {videoIds:['v1234567890']};
+
+test('A rating failure costs one request and never postpones the next playlist edit', async t => {
+  const failures = [failure(429, {retryAfterMs:3600000}), failure(503), failure(undefined, {network:true}),
+    failure(undefined, {timeout:true}), failure(undefined, {invalidJson:true}), failure(403)];
+  let reply;
+  const ui = await connection(t, ({endpoint}) => endpoint === queue ? reply : success('created'));
+  for (reply of failures) {
+    await assert.rejects(ui.post(queue, batch), error => !error.fatal);
+    assert.equal(await ui.post('playlist/create', batch, write), 'created');
+  }
+  assert.deepEqual(ui.calls.map(call => call.endpoint), failures.flatMap(() => [queue, 'playlist/create']));
+  assert.deepEqual(ui.delays, []);
+  assert.deepEqual(ui.warnings, []);
+  assert.ok(ui.calls.filter(call => call.endpoint === queue).every(call =>
+    !call.write && call.account === login && call.target.frameId === 0 && call.tabId === 9));
+});
+
+test('A rating request skips an existing wait, respects cancellation and never hides a lost session', async t => {
+  let canceled = false;
+  const ui = await connection(t, (_, n) => n === 1 ? failure(429, {retryAfterMs:12000}) :
+    n === 2 ? success('done') : failure(401), {
+      checkpoint:() => {if (canceled) throw Object.assign(Error('Canceled.'), {canceled:true});}
+    });
+  ui.network.onLine = false;
+  await assert.rejects(ui.post(queue, batch), error => error.unsent && !error.fatal);
+  ui.network.onLine = true;
+  await assert.rejects(ui.post('playlist/create', {}, write), error => error.definite);
+  await assert.rejects(ui.post(queue, batch), error => error.unsent && !error.fatal);
+  assert.deepEqual(ui.delays, []);
+  assert.equal(await ui.post('browse', {}), 'done');
+  assert.deepEqual(ui.delays, [12000]);
+  canceled = true;
+  await assert.rejects(ui.post(queue, batch), error => error.canceled && error.unsent);
+  canceled = false;
+  await assert.rejects(ui.post(queue, batch), error => error.fatal && error.httpStatus === 401);
+  assert.deepEqual(ui.calls.map(call => call.endpoint), ['playlist/create','browse',queue]);
+});
+
+test('The dashboard sends only distinct video IDs for a rating check', async t => {
+  const ui = await connection(t, () => success({queueDatas:[]}));
+  const videoIds = Array.from({length:50}, (_,i) => String(i).padStart(11,'0'));
+  for (const body of [null, {}, {...batch, playlistId:'PL1'}, {videoIds:[]}, {videoIds:[...videoIds,'v1234567890']},
+    {videoIds:['bad']}, {videoIds:Array(1)}, {videoIds:['v1234567890','v1234567890']}])
+    await assert.rejects(ui.post(queue, body), error => error.unsent);
+  for (const options of [write, {continuation:'next'}])
+    await assert.rejects(ui.post(queue, batch, options), error => error.unsent);
+  assert.deepEqual(await ui.post(queue, {videoIds}), {queueDatas:[]});
+  assert.deepEqual(ui.calls.map(call => call.body), [{videoIds}]);
+});
+
 test('A rate limit pauses workers together, respects Retry-After and releases one pending read first', async t => {
   const started = deferred(), recovery = deferred();
   const ui = await connection(t, async (_, n) => {
@@ -171,7 +223,7 @@ test('No write receives a network retry, even after a timeout, a closed tab or a
 });
 
 test('The helper must match before the first database operation. A late reply cannot resolve a lost call', async () => {
-  for (const version of ['3.0.1', null, '3.0.2']) {
+  for (const version of ['3.0.1', '3.0.2', null, '3.0.3']) {
     let deliver, disconnect, lost;
     const calls = [], sent = deferred();
     const db = connectDatabase({
@@ -179,14 +231,14 @@ test('The helper must match before the first database operation. A late reply ca
       onDisconnect:{addListener:fn => {disconnect = fn;}},
       postMessage:({id, op, version:current, account}) => {
         calls.push(op);
-        assert.equal(current, '3.0.2');
+        assert.equal(current, '3.0.3');
         assert.equal(account, login);
         if (op === 'helper.version') return deliver({id, ok:!!version, result:{version},
           error:'The helper does not recognize this operation. Check the installed version.'});
         sent.resolve(id);
       }
     }, login, reason => {lost = reason;});
-    if (version !== '3.0.2') {
+    if (version !== '3.0.3') {
       await assert.rejects(db('collection.status'), /native\/install.py/);
       await assert.rejects(db('diagnostics.save'), /native\/install.py/);
       assert.deepEqual(calls, ['helper.version']);
@@ -210,7 +262,7 @@ test('A partial reply cannot confirm a save, cross requests or survive a lost co
       onMessage:{addListener:fn => {deliver = fn;}},
       onDisconnect:{addListener:fn => {disconnect = fn;}},
       postMessage:({id, op}) => {
-        if (op === 'helper.version') return deliver({id, ok:true, result:{version:'3.0.2'}});
+        if (op === 'helper.version') return deliver({id, ok:true, result:{version:'3.0.3'}});
         if (op === 'collection.status') return deliver({id, ok:true, result:'other'});
         sent.resolve(id);
       }
@@ -229,10 +281,10 @@ test('A partial reply cannot confirm a save, cross requests or survive a lost co
   }
 });
 
-test('The Music tab recognizes session loss, both Retry-After formats and the 45-second timeout', async () => {
+test('The Music tab allows five seconds for ratings and 45 for other requests, and detects session loss', async () => {
   const code = await readFile(new URL('../extension/music.js', import.meta.url), 'utf8');
   const config = {DATASYNC_ID:'one', INNERTUBE_CONTEXT:{client:{clientName:'WEB_REMIX',clientVersion:'1'}}};
-  let listener, fetch, abort;
+  let listener, fetch, abort, timeoutMs;
   const runtime = {id:'test', getURL:name => 'moz-extension://test/' + name,
     onMessage:{addListener:fn => {listener = fn;}}};
   const page = {ytcfg:{get:key => config[key]}};
@@ -240,7 +292,7 @@ test('The Music tab recognizes session loss, both Retry-After formats and the 45
   runInNewContext(code, {window:{wrappedJSObject:page}, location:new URL(origin), browser:{runtime},
     document:{cookie:'SAPISID=mock'}, URL, crypto:webcrypto, TextEncoder, AbortController,
     Date:DateForTest, content:{fetch:(...args) => fetch(...args)},
-    setTimeout:(fn, ms) => {assert.equal(ms, 45000); abort = fn;}, clearTimeout(){}});
+    setTimeout:(fn, ms) => {timeoutMs = ms; abort = fn;}, clearTimeout(){}});
   const sender = {id:'test', url:runtime.getURL('app.html?music=9')};
   const {account} = (await listener({type:'connect'}, sender)).result;
   const request = () => listener({type:'music', account, endpoint:'browse', body:{}, write:false}, sender);
@@ -265,6 +317,13 @@ test('The Music tab recognizes session loss, both Retry-After formats and the 45
   fetch = async (_, {signal}) => {abort(); signal.throwIfAborted();};
   const timeout = await request();
   assert.ok(timeout.metadata.timeout && !timeout.unsent && !timeout.metadata.network);
+  assert.equal(timeoutMs, 45000);
+  const ratings = () => listener({type:'music', account, endpoint:queue, body:batch, write:false}, sender);
+  const lateRatings = await ratings();
+  assert.ok(lateRatings.metadata.timeout && !lateRatings.fatal);
+  assert.equal(timeoutMs, 5000);
+  fetch = async () => ({status:200, ok:true, json:async () => ({error:{status:'UNAUTHENTICATED'}})});
+  assert.ok((await ratings()).fatal);
   fetch = async () => {config.DATASYNC_ID = 'two'; throw Error('lost');};
   const changed = await request();
   assert.ok(changed.fatal && !changed.unsent);
@@ -295,7 +354,7 @@ function nativePort() {
     calls, onMessage:{addListener:fn => {receive = fn;}}, onDisconnect:{addListener:fn => {disconnect = fn;}},
     postMessage:message => {
       calls.push(message);
-      if (message.op === 'helper.version') receive({id:message.id, ...success({version:'3.0.2'})});
+      if (message.op === 'helper.version') receive({id:message.id, ...success({version:'3.0.3'})});
     },
     reply:result => receive({id:calls.at(-1).id, ...success(result)}),
     disconnect:() => disconnect()
@@ -322,7 +381,7 @@ test('Only interrupted local queries can reconnect once, preserving identity and
   second.reply(savedStatus);
   await turn();
   assert.deepEqual(labels(second), ['helper.version', 'collection.status', 'collection.search']);
-  assert.ok(second.calls.every(call => call.account === login && call.version === '3.0.2'));
+  assert.ok(second.calls.every(call => call.account === login && call.version === '3.0.3'));
   assert.deepEqual(second.calls.at(-1).data, {text:'test'});
   second.reply(['fresh']);
   assert.deepEqual(await query, ['fresh']);

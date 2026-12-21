@@ -15,7 +15,7 @@ FILES = [
     "extension/app.html", "extension/app.js", "extension/app.css", "extension/music.js",
     "extension/connection.js", "extension/collection.js", "extension/imports.js",
     "extension/diagnostics.js", "extension/report-messages.js", "extension/albums.js",
-    "extension/actions.js", "extension/cores.js", "extension/icons/LICENSE.txt",
+    "extension/actions.js", "extension/ratings.js", "extension/cores.js", "extension/icons/LICENSE.txt",
     "native/install.py", "native/host.py", "native/database.py", "native/imports.py", "native/actions.py",
     "native/albums.py",
 ]
@@ -79,6 +79,13 @@ Already have a collection? MMRPGS uses your saved songs. You can pick up
 unfinished work without starting a new refresh. If an older refresh did
 not save your album choice, choose whether to read credits before resuming.
 Back up now is optional.
+
+Making a random playlist
+
+Random Songs asks YouTube Music for your ratings before it adds each
+group of songs. It tries to replace songs you disliked. If Music leaves
+out a rating or the check fails, Random Songs keeps the song. You do
+not need to refresh the collection or turn on playback checks.
 
 If a playlist fails
 

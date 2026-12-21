@@ -48,6 +48,10 @@ In this file, the agents must maintain the change history, record the decisions 
 | 2026-12-21 · Unattended refresh | The extracted ZIP in Firefox on FreeBSD made 671 requests in 274.7 seconds, with the last useful reply at 272.2 seconds. It made two requests in 3.3 seconds on resume. Firefox on Linux with five-second response delays made the same 671 requests in 2,218.9 seconds. Its last useful reply arrived at 2,218.5 seconds and the two requests on resume took 10.3 seconds. | The peak resident memory of a child process was 711,548 KiB on FreeBSD and 400,972 KiB on Linux. In a separate run, clearing the credit option prevented all album requests until the explicit request. Run large desktop tests separately. Host memory pressure interrupted a preliminary run. Neither live Music nor a full night was tested. |
 | 2026-12-21 · Linux scale | The regular suites skip one large database case. With the case enabled, all 28 database tests passed. Reopening at playlist 340 of 341 and resuming took 41 SQL statements and fewer than 18,100 SQLite instructions. The largest sampled album reply occupied 1,030 bytes. | The [README](README.md#what-the-tests-covered) records the measurements. The helper now saves up to three album replies together. This increases local writes compared with groups of 24 and limits how many completed network reads a crash can lose. Compare equal group sizes when measuring the cost of the new queue. |
 
+## Verification in progress for 3.0.3
+
+The local candidate passed 208 JavaScript and 60 standard Python tests on Linux. Its ZIP checksum is `8a08bb2c02c17bb54e7328ab0b79c03fd614e9741bccd3ba963eda87e096f024`. FreeBSD 15.1 QEMU desktop run `run-t6ukxq9t` will check both Node.js versions and Firefox against the source and the extracted ZIP. Repeat the Linux scale test separately. Finish the guides and verify the exact archive and release target before publication. No live account has been used.
+
 ## Repository file map
 
 ### Guides, packaging, and verification
@@ -86,6 +90,7 @@ In this file, the agents must maintain the change history, record the decisions 
 | [extension/collection.js](extension/collection.js) | Handles explicit reads, scheduling, searches, backups and recovery of a selected playlist. |
 | [extension/albums.js](extension/albums.js) | Reads up to three album pages together, records each outcome and gives due playlist retries a turn. |
 | [extension/imports.js](extension/imports.js) | Reads artist catalogs and releases, presents choices and uses durable addition batches. |
+| [extension/ratings.js](extension/ratings.js) | Reads current ratings for the next songs, recognizes explicit ratings for each video and checks replacements before the playlist changes. |
 | [extension/actions.js](extension/actions.js) | Presents the other four tools and performs the requested Music operations. |
 | [native/install.py](native/install.py) | Installs or removes the Firefox helper for the current desktop login. |
 | [native/host.py](native/host.py) | Checks versions before opening a collection. Splits replies that exceed the size Firefox allows per message. Supplies error codes and source lines for reports. |
@@ -98,6 +103,7 @@ In this file, the agents must maintain the change history, record the decisions 
 | [installers/MMRPGS-3.0.0.zip](installers/MMRPGS-3.0.0.zip), [checksum](installers/MMRPGS-3.0.0.zip.sha256) | Supply the exact release files. Generated `extension/cores.js` and `extension/icons/` are included inside the archive. |
 | [installers/MMRPGS-3.0.1.zip](installers/MMRPGS-3.0.1.zip), [checksum](installers/MMRPGS-3.0.1.zip.sha256) | Provide the extension with partial discovery and diagnostic reports, the matching helper, instructions, generated modules, icons and licenses. |
 | [installers/MMRPGS-3.0.2.zip](installers/MMRPGS-3.0.2.zip), [checksum](installers/MMRPGS-3.0.2.zip.sha256) | Supply the matching extension and helper with resumable playlist and album work, instructions, generated modules, icons and licenses. |
+| [installers/MMRPGS-3.0.3.zip](installers/MMRPGS-3.0.3.zip), [checksum](installers/MMRPGS-3.0.3.zip.sha256) | Provide the extension and helper that check ratings before adding songs to a random playlist. |
 | [tests/connection.test.mjs](tests/connection.test.mjs) | Checks timeouts, shared waits, the original account, cancellation and safe helper reconnection. |
 | [tests/albums.test.mjs](tests/albums.test.mjs), [tests/test_albums.py](tests/test_albums.py) | Check fairness, due times, interrupted batches, new albums, earlier credits and the size of the database work. |
 | [tests/additions.test.mjs](tests/additions.test.mjs) | Checks destination capacity, manual recovery, refused edits and missing replies with a real helper. |
@@ -106,6 +112,7 @@ In this file, the agents must maintain the change history, record the decisions 
 | [tests/extension.test.mjs](tests/extension.test.mjs) | Checks collection reads, parsing, restart behavior and the Music request boundary. |
 | [tests/imports.test.mjs](tests/imports.test.mjs), [tests/test_imports.py](tests/test_imports.py) | Exercise artist resolution, interruptions, batch recovery and destination selection. |
 | [tests/actions.test.mjs](tests/actions.test.mjs), [tests/test_actions.py](tests/test_actions.py) | Check the four remaining tools against controlled Music responses and saved state. |
+| [tests/ratings.test.mjs](tests/ratings.test.mjs) | Distinguishes a current rating from an offered menu action, another recording, and a missing rating. |
 | [tests/random.test.mjs](tests/random.test.mjs) | Exercises collaborator limits, inconclusive playback checks and recovering the correct listening playlist in the saved order. |
 | [tests/artists.test.mjs](tests/artists.test.mjs) | Checks counts, local use, channel aliases, interrupted subscriptions and recovery after restore. |
 | [tests/duplicates.test.mjs](tests/duplicates.test.mjs), [tests/test_duplicates.py](tests/test_duplicates.py) | Check exact playlist entries, the chosen copy, multiple uncertain removals and the 3.0.1 upgrade. |

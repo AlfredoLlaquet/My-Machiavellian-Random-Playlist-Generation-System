@@ -120,7 +120,7 @@ function inspect(node, name) {
     for (const field of node.init?.properties || []) collect(field.value, labels.warningMessages);
   if (name === 'connection' && node.type === 'AssignmentExpression' && node.left.name === 'stopped')
     collect(node.right, labels.messages);
-  if (node.type === 'Property' && ['collection','actions','imports','albums','connection'].includes(name)
+  if (node.type === 'Property' && ['collection','actions','ratings','imports','albums','connection'].includes(name)
       && /^[A-Z][A-Za-z0-9 ()-]{1,80}$/.test(literal(node.key) || '')) collect(node.key, labels.counterNames);
   for (const child of Object.values(node)) {
     if (Array.isArray(child)) {
@@ -128,7 +128,7 @@ function inspect(node, name) {
     } else if (child?.type) inspect(child, name);
   }
 }
-for (const name of ['app','connection','music','collection','albums','imports','actions','cores']) {
+for (const name of ['app','connection','music','collection','albums','imports','actions','ratings','cores']) {
   const source = await readFile(new URL('extension/' + name + '.js', root), 'utf8');
   const {ast} = await minify(source, {module:true, compress:false, mangle:false, format:{ast:true, code:false}});
   inspect(ast.to_mozilla_ast(), name);

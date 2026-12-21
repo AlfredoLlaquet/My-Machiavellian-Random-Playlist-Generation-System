@@ -301,6 +301,23 @@ class Database:
             self.db.execute("UPDATE entries SET rating='like' WHERE video=?", (video,))
             self.db.execute("UPDATE songs SET rating='like' WHERE id=?", (video,))
 
+    def save_ratings(self, ratings):
+        """A Music rating applies to every saved copy of the same video."""
+        with self._transaction():
+            changed, playlists = set(), set()
+            # Even when the combined rating matches, an individual copy
+            # might still carry an earlier rating from a different read.
+            for video, rating, playlist in self.db.execute(
+                    f"SELECT video,rating,playlist FROM entries WHERE video IN ({','.join('?' * len(ratings))})",
+                    tuple(ratings)):
+                if rating != ratings[video]:
+                    changed.add(video)
+                    playlists.add(playlist)
+            self.db.executemany("UPDATE entries SET rating=? WHERE video=? AND rating!=?",
+                                ((ratings[video], video, ratings[video]) for video in changed))
+            self.db.executemany("UPDATE playlists SET change=change+1 WHERE id=?", ((p,) for p in playlists))
+            self._sync(changed)
+
     def remove(self, entry):
         with self._transaction():
             row = self.db.execute("SELECT * FROM entries WHERE entry=?", (entry,)).fetchone()

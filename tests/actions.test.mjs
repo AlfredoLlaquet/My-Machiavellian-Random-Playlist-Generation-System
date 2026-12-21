@@ -19,12 +19,16 @@ const song = (n, fields = {}) => ({
 });
 const options = { title: 'A new private mix', count: 125, percent: 100, checkPlayback: false };
 const succeeded = { status: 'STATUS_SUCCEEDED' };
+const unrated = ids => ({ queueDatas: ids.map(videoId => ({
+  content: { playlistPanelVideoRenderer: { videoId, likeStatus: 'INDIFFERENT' } }
+})) });
 
 test('a playlist ID alongside a creation failure cannot authorize more additions', async t => {
   const ui = await setup(t, Array.from({length:51}, (_,i) => song(i)));
   const calls = [];
-  ui.post = endpoint => {
+  ui.post = (endpoint, body) => {
     calls.push(endpoint);
+    if (endpoint === 'music/get_queue') return unrated(body.videoIds);
     return {playlistId:'PL_new', status:'STATUS_FAILED'};
   };
   await assert.rejects(createListeningPlaylist(ui, {...options, count:51}), /confirm creation/);
@@ -40,7 +44,7 @@ test('a playlist ID alongside a creation failure cannot authorize more additions
   assert.deepEqual(restored.ids, original.ids);
   assert.equal(restored.destination, null);
   assert.ok(!restored.creationReady);
-  assert.deepEqual(calls, ['playlist/create']);
+  assert.deepEqual(calls, ['music/get_queue', 'playlist/create']);
 });
 
 test('a negative subscription update overrides a conflicting success label', async t => {
@@ -98,11 +102,15 @@ function readDestination(tracks) {
   } } };
 }
 
-test('random draws survive a lost response and only read the newly created playlist', async t => {
+test('after a lost response, Random Songs checks ratings again only for songs still to be added', async t => {
   const ui = await setup(t, Array.from({ length: 130 }, (_, i) => song(i)));
   let created = 0, interrupted = false;
-  const destination = [];
+  const destination = [], checks = [];
   ui.post = (endpoint, body, settings) => {
+    if (endpoint === 'music/get_queue') {
+      checks.push([...body.videoIds]);
+      return unrated(body.videoIds);
+    }
     if (endpoint === 'browse') {
       assert.deepEqual(body, { browseId: 'VLPL_new' });
       return readDestination(destination);
@@ -128,16 +136,19 @@ test('random draws survive a lost response and only read the newly created playl
   };
   await assert.rejects(createListeningPlaylist(ui, options), /lost/);
   const job = await ui.db('actions.sample');
+  assert.deepEqual(checks, [job.ids.slice(0, 50), job.ids.slice(50, 100)]);
   assert.equal(destination.length, 53);
   assert.equal(job.confirmed, 50);
   assert.equal(ui.counts['Songs confirmed'], 50);
   await ui.restart();
   destination.unshift(vid(10000));
   await assert.rejects(finishListeningPlaylist(ui), /differs/);
+  assert.equal(checks.length, 2);
   destination.shift();
   const result = await finishListeningPlaylist(ui);
   assert.equal(result.destination, 'PL_new');
   assert.equal(created, 1);
+  assert.deepEqual(checks.slice(2), [job.ids.slice(53, 103), job.ids.slice(103)]);
   assert.deepEqual(job.ids, destination);
   assert.equal(new Set(destination).size, options.count);
   assert.equal(await ui.db('actions.sample'), null);
@@ -149,17 +160,18 @@ test('random draws survive a lost response and only read the newly created playl
 test('a collection playlist ID returned during creation can never receive a sampled song', async t => {
   const ui = await setup(t, [song(1)]);
   const requests = [];
-  ui.post = endpoint => {
+  ui.post = (endpoint, body) => {
     requests.push(endpoint);
+    if (endpoint === 'music/get_queue') return unrated(body.videoIds);
     return { playlistId: first.id };
   };
   await assert.rejects(createListeningPlaylist(ui, { ...options, count: 1 }), /safely/);
   await ui.restart();
   await assert.rejects(finishListeningPlaylist(ui), /unknown/);
-  assert.deepEqual(requests, ['playlist/create']);
+  assert.deepEqual(requests, ['music/get_queue', 'playlist/create']);
   await ui.db('actions.discardSample');
   await assert.rejects(createListeningPlaylist(ui, { ...options, title: first.title }), /numbered/);
-  assert.deepEqual(requests, ['playlist/create']);
+  assert.deepEqual(requests, ['music/get_queue', 'playlist/create']);
 });
 
 test('optional playback checks replace a rejected track while preserving artists and the saved collection', async t => {
@@ -345,8 +357,12 @@ test('a stale listening playlist cannot cause a confirmed final batch to be sent
   const ui = await setup(t, Array.from({ length: 60 }, (_, i) => song(i)));
   let stale = true;
   const destination = [];
-  let edits = 0;
+  let edits = 0, checks = 0;
   ui.post = (endpoint, body) => {
+    if (endpoint === 'music/get_queue') {
+      checks++;
+      return unrated(body.videoIds);
+    }
     if (endpoint === 'playlist/create') {
       destination.push(...body.videoIds);
       return { playlistId: 'PL_new' };
@@ -364,6 +380,7 @@ test('a stale listening playlist cannot cause a confirmed final batch to be sent
   stale = false;
   await finishListeningPlaylist(ui);
   assert.equal(edits, 1);
+  assert.equal(checks, 2);
   assert.equal(destination.length, 60);
 });
 

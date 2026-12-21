@@ -99,6 +99,118 @@ class Actions(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.action("draw", **{"count": 1, "hundredths": 100, **kw})
 
+    def test_sample_ratings_update_all_copies_and_keep_pending_likes(self):
+        self.db.append("PL_1", [song(1), song(2, rating="like"), song(3, rating="dislike"),
+                                 song(4, available=False), song(5, artists=[])])
+        self.db.append("PL_2", [song(1), song(2), song(3, rating="unknown")])
+        self.action("likesStart")
+        pending = self.action("nextLike")
+        self.assertEqual(pending["video"], video(1))
+        self.action("liked", **pending, result="uncertain")
+        held = self.action("likeReview")
+        self.db.call("refresh.begin", dict(mode="selected", playlists=[FIRST]))
+        before = self.db.playlists()
+        ratings = [{"id": video(n), "rating": rating} for n, rating in
+                   [(1, "dislike"), (2, "like"), (3, "unrated"), (4, "like"), (5, "like"), (99, "like")]]
+        self.action("sampleRatings", ratings=ratings)
+        self.reopen()
+        self.assertEqual(self.action("likeReview"), held)
+        self.assertEqual(self.db.playlists(), [{**p, "change": p["change"] + 1} for p in before])
+        for item in ratings[:-1]:
+            self.assertEqual(self.db.song(item["id"])["rating"], item["rating"])
+            values = self.db.db.execute("SELECT rating FROM entries WHERE video=?", (item["id"],))
+            self.assertEqual({row[0] for row in values}, {item["rating"]})
+        self.assertIsNone(self.db.song(video(99)))
+        self.assertEqual(set(self.action("draw", count=2, hundredths=10000)["ids"]), {video(2), video(3)})
+        self.assertEqual(self.action("sampleStatus")["eligible"], 2)
+        with self.assertRaisesRegex(ValueError, "changed during"):
+            self.db.call("refresh.playlist", {**FIRST, "rows": [song(1)]})
+        changes = self.db.db.total_changes
+        self.action("sampleRatings", ratings=ratings)
+        self.assertEqual(self.db.db.total_changes, changes)
+
+    def test_invalid_or_interrupted_rating_batch_changes_nothing(self):
+        self.db.append("PL_1", [song(1), song(2)])
+        before = self.db.playlists()
+        row = dict(id=video(1), rating="dislike")
+        for ratings in ([], [row, row], [row, {"id": video(2), "rating": "unknown"}],
+                        [row, {"id": "", "rating": "like"}], [row] * 51):
+            with self.assertRaises(ValueError):
+                self.action("sampleRatings", ratings=ratings)
+        with patch.object(self.db, "_sync", side_effect=RuntimeError("Interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "Interrupted"):
+                self.action("sampleRatings", ratings=[row])
+        self.assertEqual(self.db.playlists(), before)
+        self.assertEqual(self.db.song(video(1))["rating"], "unrated")
+        self.assertEqual(self.db.db.execute("SELECT count(*) FROM entries WHERE rating='unrated'").fetchone()[0], 2)
+        self.assertEqual(self.action("sampleStatus")["eligible"], 2)
+
+    def test_replacements_count_retained_duets_and_return_only_available_alternatives(self):
+        alias = {**A, "id": "MPLA" + A["id"], "name": "Alias"}
+        self.db.append("PL_1", [song(1, artists=[A, B]), song(2, alias), song(3, B), song(4, C), song(5, C),
+                                 song(6, C, rating="dislike"), song(7, C, available=False)])
+        options = dict(ids=[video(1)], rejected=[video(5)], limit=1)
+        for _ in range(5):
+            self.assertEqual(self.action("sampleReplacements", count=1, **options),
+                             {"ids": [video(4)], "highest": 1})
+        result = self.action("sampleReplacements", count=4, **options)
+        self.assertEqual(sorted(result["ids"]), [video(2), video(3), video(4)])
+        self.assertEqual(result["highest"], 2)
+        self.assertEqual(self.action("sampleReplacements", ids=[video(1), video(4)], rejected=[video(5)],
+                                     limit=1, count=2)["highest"], 2)
+        self.assertEqual(self.action("sampleReplacements", ids=[], rejected=list(map(video, range(1, 6))),
+                                     limit=1, count=2), {"ids": [], "highest": 0})
+
+    def test_changed_creation_batch_is_saved_only_after_a_definite_refusal(self):
+        self.db.append("PL_1", [song(i) for i in range(65)])
+        ids = list(map(video, range(60)))
+        job = self.action("sampleStart", title="Mix", ids=ids, requested=61, firstCount=49,
+                          checkPlayback=True, limit=1, highest=1, disliked=1)
+        self.assertEqual(job["sent"], 49)
+        self.assertTrue(job["checkPlayback"])
+        batch = [video(61), *ids[2:50]]
+        retry = dict(key=job["key"], retryCreation=True, batch=batch, summary={"highest": 3, "disliked": 3})
+        with self.assertRaisesRegex(ValueError, "may have succeeded"):
+            self.action("sampleAdvance", **retry, sequence=0)
+        self.assertEqual(self.action("sample"), job)
+        job = self.action("sampleAdvance", key=job["key"], refused=True, sequence=0)
+        for invalid in ([], batch + [video(62), video(63)], [video(64), video(64)], [video(99)], [video(59)]):
+            with self.assertRaises(ValueError):
+                self.action("sampleAdvance", **{**retry, "batch": invalid}, sequence=1)
+            self.assertEqual(self.action("sample"), job)
+        self.action("sampleAdvance", **retry, sequence=1)
+        self.reopen()
+        retried = self.action("sample")
+        self.assertEqual(retried["ids"], batch + ids[50:])
+        self.assertEqual(retried["sent"], len(batch))
+        self.assertEqual(retried["summary"], dict(highest=3, limit=1, requested=61, disliked=3))
+        self.assertFalse(retried.get("creationReady"))
+
+    def test_replacements_preserve_confirmed_and_future_songs_across_restarts(self):
+        self.db.append("PL_1", [song(i) for i in range(160)])
+        ids = list(map(video, range(154)))
+        job = self.action("sampleStart", title="Mix", ids=ids)
+        target = dict(key=job["key"], destination="PL_new")
+        self.action("sampleAdvance", **target, sequence=0)
+        for invalid in (dict(confirmed=51), dict(confirmed=50, batch=[video(0)]),
+                        dict(confirmed=50, batch=[video(125)]), dict(confirmed=50, acknowledged=True),
+                        dict(confirmed=50, batch=[]), dict(confirmed=50, replacedCount=105)):
+            with self.assertRaises(ValueError):
+                self.action("sampleAdvance", **target, sequence=1, **{"batch": [video(159)], **invalid})
+        batch = [video(100), video(159)]
+        self.action("sampleAdvance", **target, sequence=1, confirmed=50, replacedCount=100, batch=batch)
+        self.reopen()
+        pending = self.action("sample")
+        self.assertEqual(pending["ids"], ids[:50] + batch + ids[150:])
+        self.assertEqual((pending["confirmed"], pending["sent"]), (50, 52))
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.action("sampleAdvance", **target, sequence=1, confirmed=50, batch=[video(158)])
+        pending = self.action("sampleAdvance", **target, sequence=2, confirmed=52, batch=[])
+        self.assertEqual(pending["ids"], ids[:50] + batch)
+        self.assertEqual((pending["confirmed"], pending["sent"]), (52, 52))
+        self.action("sampleAdvance", **target, sequence=3, confirmed=52, complete=True)
+        self.assertIsNone(self.action("sample"))
+
     def test_every_pool_position_can_be_drawn_exactly_once(self):
         # Exercise the bounded-memory fallback on an unusually restrictive draw.
         with patch("actions.random", random.Random(12)):

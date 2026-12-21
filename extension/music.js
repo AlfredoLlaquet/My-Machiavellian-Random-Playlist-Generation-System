@@ -34,6 +34,12 @@
     const isId = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id);
     const only = (item, allowed) => Object.keys(item).every(k => allowed.includes(k));
     if (typeof writing !== 'boolean' || !body || typeof body !== 'object' || Array.isArray(body) || 'context' in body) return false;
+    if (endpoint === 'music/get_queue') {
+      const ids = body.videoIds;
+      return !writing && only(body, ['videoIds']) && Object.hasOwn(body, 'videoIds') &&
+        Array.isArray(ids) && ids.length > 0 && ids.length <= 50 &&
+        new Set(ids).size === ids.length && [...ids].every(isId);
+    }
     if (!writing) return ['browse','search','player'].includes(endpoint);
     if (endpoint === 'like/like') return only(body,['target']) && isId(body.target?.videoId) &&
       only(body.target,['videoId']);
@@ -72,7 +78,8 @@
     const current = context();
     if (message.type === 'connect') return {account};
     const {endpoint, body, write, continuation} = message;
-    if (!validate(endpoint, body, write) || (write && continuation))
+    const ratings = endpoint === 'music/get_queue';
+    if (!validate(endpoint, body, write) || (write && continuation) || (ratings && continuation !== undefined))
       throw blocked('MMRPGS refused an unsupported Music request.');
     const getCookie = name => document.cookie.split(';').map(s => s.trim())
       .find(s => s.startsWith(name + '='))?.slice(name.length + 1);
@@ -103,7 +110,7 @@
     check();
     if (sessionCookie() !== sid) throw blocked('The Music session changed. Reopen MMRPGS from the original account.');
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45000);
+    const timer = setTimeout(() => controller.abort(), ratings ? 5000 : 45000);
     try {
       // Firefox's content.fetch uses the website's origin and its cookie jar.
       const reply = await content.fetch(url.href, {method: 'POST', credentials: 'same-origin',

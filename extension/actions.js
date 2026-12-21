@@ -3,6 +3,7 @@
 import { makeCollectionArtistsCore, makeCollectionSamplerCore } from './cores.js';
 import { playlistId as addressId, readOne } from './collection.js';
 import { editProblem } from './connection.js';
+import { playback, prepareBatch, ratingRun } from './ratings.js';
 
 const action = (ui, name, data = {}) => ui.db('actions.' + name, data);
 const number = value => value.toLocaleString('en-US');
@@ -11,11 +12,11 @@ const playlistId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{2,150}$/.test
 const profileId = id => typeof id === 'string' && /^UC[A-Za-z0-9_-]+$/.test(id);
 const write = { write: true };
 
-export async function drawSongs(ui, { count, percent, checkPlayback }) {
+export async function drawSongs(ui, { count, percent, checkPlayback }, excluded = new Set()) {
   const sampler = makeCollectionSamplerCore({});
   if (!Number.isInteger(count) || count < 1 || count > 5000) throw Error('Choose from 1 to 5,000 songs.');
   sampler.artistLimit(count, percent);
-  const approved = new Set(), excluded = new Set();
+  const approved = new Set();
   let preferred = [], unavailable = 0, failedChecks = 0, unanswered = 0;
   ui.progress?.({ 'Songs requested': count });
   function finishDraw(draw) {
@@ -39,28 +40,18 @@ export async function drawSongs(ui, { count, percent, checkPlayback }) {
       await ui.checkpoint();
       ui.report('Checking playback. ' + number(approved.size) + ' passed, ' + number(unavailable) +
         ' unavailable, ' + number(failedChecks) + ' without a result.');
-      try {
-        const reply = await ui.post('player', { videoId: id });
-        if (reply?.videoDetails?.videoId && reply.videoDetails.videoId !== id)
-          throw Error('YouTube Music returned playback information for a different song.');
-        if (sampler.playbackStatus(reply)) approved.add(id);
-        else {
-          excluded.add(id);
-          unavailable++;
-        }
-        unanswered = 0;
-      } catch (error) {
-        if (error.fatal || error.canceled || error.httpStatus === 401 ||
-            error.message?.startsWith('YouTube Music blocked the playback checks.')) throw error;
-        excluded.add(id);
+      const available = await playback(ui, id);
+      if (available) approved.add(id);
+      else excluded.add(id);
+      if (available === null) {
         failedChecks++;
-        ui.warn?.('Random Songs could not check a song. It will look for a replacement.',
-          { 'Playback checks without a result': failedChecks }, error);
-        // A whole batch without one usable verdict can mean that Music
-        // changed its replies. Do not query a million songs to find out.
+        // Stop a broken playback check before it reaches every song on disk.
         if (++unanswered >= 50)
           throw Error('YouTube Music gave no playback result for 50 songs in a row. No playlist was created. ' +
             'Try later or clear the playback checkbox to use saved availability.');
+      } else {
+        if (!available) unavailable++;
+        unanswered = 0;
       }
       ui.progress?.({ 'Unavailable songs found during playback checks': unavailable,
         'Songs approved for playback': approved.size, 'Playback checks without a result': failedChecks });
@@ -91,11 +82,18 @@ export async function createListeningPlaylist(ui, options) {
   if (makeCollectionSamplerCore({}).matchTitle(title))
     throw Error('Use a name outside the numbered collection for a listening playlist.');
   if (await action(ui, 'sample')) throw Error('Finish or discard the saved listening playlist first.');
-  const selection = await drawSongs(ui, options);
+  const run = ratingRun();
+  const { ids, ...summary } = await drawSongs(ui, options, run.excluded);
+  const draw = { ids, summary, checkPlayback: options.checkPlayback };
+  const first = await prepareBatch(ui, draw, 0, run);
+  if (!first.batch.length)
+    throw Error('No eligible songs remained after checking dislikes. No playlist was created.');
   await ui.checkpoint();
-  const job = await action(ui, 'sampleStart', { title, ...selection });
-  const result = await sendCreation(ui, job);
-  return { ...result, selection };
+  const job = await action(ui, 'sampleStart', {
+    title, ...first.summary, checkPlayback: draw.checkPlayback, firstCount: first.batch.length,
+    ids: [...first.batch, ...ids.slice(first.replacedCount)]
+  });
+  return sendCreation(ui, job, run);
 }
 
 function advanceSelection(ui, job, changes) {
@@ -104,9 +102,9 @@ function advanceSelection(ui, job, changes) {
   });
 }
 
-async function sendCreation(ui, job) {
+async function sendCreation(ui, job, run) {
   validateListeningPlaylist(job);
-  if (job.destination !== null || job.creationReady || job.sent !== Math.min(job.ids.length, 50))
+  if (job.destination !== null || job.creationReady || job.confirmed || !job.sent)
     throw Error('The saved selection changed. No playlist was created.');
   ui.report('Creating the private playlist “' + job.title + '”…');
   let response;
@@ -126,12 +124,22 @@ async function sendCreation(ui, job) {
   const destination = response?.playlistId;
   validateListeningPlaylist({ ...job, destination }, true);
   await advanceSelection(ui, job, { destination });
-  return finishListeningPlaylist(ui, job.key);
+  return finishListeningPlaylist(ui, job.key, run);
 }
 
 export async function createSavedPlaylist(ui, job) {
   await ui.checkpoint();
-  return sendCreation(ui, await advanceSelection(ui, job, { retryCreation: true }));
+  const current = await action(ui, 'sample');
+  if (current?.key !== job.key || current.sequence !== job.sequence)
+    throw Error('The saved selection changed. Check the unfinished playlist before continuing.');
+  if (!current.creationReady || current.destination !== null)
+    throw Error('Creation may have succeeded. Check the playlist in YouTube Music.');
+  const run = ratingRun();
+  const first = await prepareBatch(ui, current, 0, run);
+  if (!first.batch.length)
+    throw Error('No eligible songs remained after checking dislikes. Discard the saved selection to start over.');
+  await ui.checkpoint();
+  return sendCreation(ui, await advanceSelection(ui, current, { retryCreation: true, ...first }), run);
 }
 
 export async function checkListeningPlaylist(ui, job, address) {
@@ -172,27 +180,38 @@ async function verifyOrder(ui, job, manual = false) {
   throw Error('Music has not shown the last confirmed songs yet. Use Finish saved playlist later.');
 }
 
-export async function finishListeningPlaylist(ui, expectedKey) {
+export async function finishListeningPlaylist(ui, expectedKey, run = ratingRun()) {
   let job = await action(ui, 'sample');
   if (expectedKey && expectedKey !== job?.key)
     throw Error('The saved selection changed. Check the unfinished playlist before continuing.');
   if (job && !job.destination)
     throw Error('The creation result is unknown. Look for “' + job.title + '” in YouTube Music.');
   validateListeningPlaylist(job, true);
-  const { key, destination, ids } = job;
+  const { key, destination } = job;
+  let ids = job.ids;
   ui.progress?.({ 'Songs selected': ids.length, 'Songs confirmed': job.confirmed,
     'Songs awaiting a check': job.sent - job.confirmed });
-  let confirmed = await verifyOrder(ui, job);
+  const verified = await verifyOrder(ui, job);
+  let confirmed = verified;
   ui.progress?.({ 'Songs confirmed': confirmed });
   while (confirmed < ids.length) {
     await ui.checkpoint();
-    // Save the range before sending it. A replay must first check the
-    // destination against that range, even if Firefox was restarted.
-    const pending = await advanceSelection(ui, job, { confirmed });
+    // Check the destination first. The last request may have succeeded
+    // even if Firefox never received the reply. Never replace those songs.
+    const next = await prepareBatch(ui, job, confirmed, run);
+    await ui.checkpoint();
+    const pending = await advanceSelection(ui, job, { confirmed, ...next });
     validateListeningPlaylist(pending, true);
+    const expected = [...ids.slice(0, confirmed), ...next.batch, ...ids.slice(confirmed + next.replacedCount)];
     if (pending.destination !== destination || pending.key !== key || pending.confirmed !== confirmed ||
-        pending.sent <= confirmed || pending.ids.length !== ids.length || pending.ids.some((id, i) => id !== ids[i]))
+        pending.sent !== confirmed + next.batch.length || pending.ids.length !== expected.length ||
+        pending.ids.some((id, i) => id !== expected[i]))
       throw Error('The playlist changed before the next batch could be sent.');
+    ids = pending.ids;
+    if (ids.length === confirmed) {
+      job = pending;
+      break;
+    }
     ui.progress?.({ 'Songs awaiting a check': pending.sent - confirmed });
     ui.report('Adding songs to “' + job.title + '”. ' + number(confirmed) + ' of ' + number(ids.length) + ' ready.');
     const reply = await ui.post('browse/edit_playlist', {
@@ -211,8 +230,11 @@ export async function finishListeningPlaylist(ui, expectedKey) {
     // iteration or the last verification sees an outdated playlist.
     job = await advanceSelection(ui, pending, { confirmed, acknowledged: true });
     ui.progress?.({ 'Songs confirmed': confirmed, 'Songs awaiting a check': 0 });
-    if (confirmed === ids.length) await verifyOrder(ui, job);
   }
+  if (confirmed > verified) await verifyOrder(ui, job);
+  if (ids.length < job.summary?.requested)
+    ui.warn?.('Random Songs finished with fewer songs because it could not replace every dislike.',
+      { 'Songs requested': job.summary.requested, 'Songs confirmed': ids.length });
   await advanceSelection(ui, job, { confirmed, complete: true });
   ui.progress?.({ 'Songs awaiting a check': 0 });
   return { title: job.title, count: ids.length, destination, selection: job.summary };
@@ -654,12 +676,14 @@ function mountRandom(ui) {
       e('p', {}, result.count === 1 ? 'MMRPGS verified the selected song.' :
         'MMRPGS verified all ' + number(result.count) + ' songs in the saved order.')];
     const s = result.selection;
+    if (s?.disliked) details.push(note('Skipped ' + number(s.disliked) +
+      (s.disliked === 1 ? ' song you disliked.' : ' songs you disliked.')));
     if (s?.eligible) {
       details.push(note('The highest count for one artist was ' + number(s.highest) + '.' +
         (s.highest > s.limit ? ' Random Songs raised the limit of ' + number(s.limit) + ' to fill the playlist.' : '') +
         (s.rejected ? ' Music marked ' + number(s.rejected) + ' unavailable.' : '') +
         (s.failedChecks ? ' Music gave no playback result for ' + number(s.failedChecks) +
-          (s.failedChecks === 1 ? ' song.' : ' songs.') + ' Random Songs found replacements.' : '')));
+          (s.failedChecks === 1 ? ' song.' : ' songs.') : '')));
     }
     results.prepend(card(...details));
     ui.report('Created “' + result.title + '” with ' + number(result.count) + (result.count === 1 ? ' song.' : ' songs.'));
@@ -672,6 +696,8 @@ function mountRandom(ui) {
   const form = card(coverage, row(field('Playlist name', title), field('Songs', count), field('Maximum per artist (%)', percent)),
     note('Random Songs creates a private playlist. Each collaboration counts toward every credited artist. ' +
       'If necessary, the tool raises the artist limit to fill the playlist.'),
+    note('Before adding each group of songs, Random Songs checks your ratings on YouTube Music. ' +
+      'It looks for replacements for songs you disliked and keeps any song whose rating is unclear or missing.'),
     e('label', {}, check, ' Check playback on YouTube Music before creating the playlist'),
     note('When you check playback, Random Songs looks for replacements for unavailable songs and failed checks.'),
     row(create));
@@ -709,12 +735,12 @@ function mountRandom(ui) {
       pending.append(note('The saved destination now conflicts with a collection playlist or another edit. ' +
         'MMRPGS will not add songs to it.'), row(discard));
     } else if (job.destination) {
-      pending.append(note('MMRPGS will check only this playlist and add any remaining songs in the saved order. ' +
+      pending.append(note('MMRPGS will check the songs already in this playlist, then check ratings before adding the rest. ' +
         'If the order has changed, MMRPGS will keep your selection and stop before adding songs.'),
         row(run('Finish saved playlist', async () => showResult(await finishListeningPlaylist(ui, job.key)), 'primary'),
           link('Open playlist', 'playlist?list=' + job.destination), discard));
     } else if (job.creationReady) {
-      pending.append(note('The creation request did not go through. Use the same selection and order to try again.'),
+      pending.append(note('The creation request did not go through. Random Songs will check ratings again before trying the saved selection.'),
         row(run('Create saved playlist', async () => showResult(await createSavedPlaylist(ui, job)), 'primary'), discard));
     } else {
       const address = input('text', '');

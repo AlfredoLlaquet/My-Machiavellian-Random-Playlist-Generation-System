@@ -370,7 +370,7 @@ for (const includeAlbums of [true,false]) {
     for (const item of items.slice(322)) item.gridPlaylistRenderer.title = {simpleText:'Other music'};
     const requests = [], albumAttempts = new Map(), messages = [], warnings = [];
     let firstBatch, restarted = false;
-    const log = createReport('Collection','Refresh entire collection',{app:'3.0.2'});
+    const log = createReport('Collection','Refresh entire collection',{app:'3.0.3'});
     ui.progress = facts => log.progress(facts);
     ui.report = text => messages.push({text,warning:warnings.at(-1)});
     ui.warn = (message,facts,error,details,display) => {
@@ -692,9 +692,10 @@ test('A canceled wait preserves the pending playlist. Standalone credits need no
   assert.equal(after.unresolved,0);
 });
 
-test('Only this dashboard and the same Music account can request an allowed write', async () => {
+test('Only this dashboard and the same Music account can request an allowed write or a batch of ratings', async () => {
   const file = await readFile(new URL('../extension/music.js',import.meta.url),'utf8');
-  let session = 'one', listener, requests = 0;
+  let session = 'one', listener;
+  const requests = [];
   const config = {INNERTUBE_CONTEXT:{client:{clientName:'WEB_REMIX',clientVersion:'1'}}};
   const getURL = name => 'moz-extension://test/' + name;
   const runtime = {id:'test',getURL,onMessage:{addListener:fn=>{listener=fn;}}};
@@ -703,7 +704,7 @@ test('Only this dashboard and the same Music account can request an allowed writ
   const sandbox = {location,window:{wrappedJSObject:page}, browser:{runtime}, crypto:webcrypto,
     TextEncoder, AbortController, setTimeout, clearTimeout, URL, document:{cookie:'SAPISID=mock'},
     content:{async fetch(url,options){
-      requests++;
+      requests.push({path:new URL(url).pathname, body:JSON.parse(options.body)});
       assert.equal(new URL(url).origin,location.origin);
       assert.equal(options.credentials,'same-origin');
       return {ok:true,json:async()=>({status:'STATUS_SUCCEEDED'})};
@@ -714,6 +715,21 @@ test('Only this dashboard and the same Music account can request an allowed writ
   const {account} = (await listener({type:'connect'},sender)).result;
   const send = (endpoint,body) => listener({type:'music',account,write:true,endpoint,body},sender);
   const id = 'a1234567890';
+  const ratings = (body, options={}) => listener({
+    type:'music', account, endpoint:'music/get_queue', body, write:false, ...options
+  },sender);
+  const batch = {videoIds:[id]};
+  const videoIds = Array.from({length:50}, (_,i) => String(i).padStart(11,'0'));
+  for (const body of [null, {}, {...batch, playlistId:'PL1'}, {videoIds:[]}, {videoIds:[...videoIds,id]},
+    {videoIds:['bad']}, {videoIds:Array(1)}, {videoIds:[id,id]}])
+    assert.ok((await ratings(body)).unsent);
+  for (const options of [{write:true}, {account:'another'}, {continuation:'next'}])
+    assert.ok((await ratings(batch, options)).unsent);
+  assert.ok((await ratings(batch)).ok);
+  assert.ok((await ratings({videoIds})).ok);
+  assert.deepEqual(requests.map(r => r.path), Array(2).fill('/youtubei/v1/music/get_queue'));
+  assert.deepEqual(requests.map(r => r.body.videoIds), [[id],videoIds]);
+  assert.ok(requests.every(r => r.body.context.client.clientName === 'WEB_REMIX'));
   assert.equal((await send('playlist/delete',{playlistId:'PL1'})).unsent,true);
   assert.equal((await send('playlist/create',{title:'x',privacyStatus:'PUBLIC'})).unsent,true);
   assert.equal((await send('browse/edit_playlist',{playlistId:'PL1',
@@ -721,5 +737,6 @@ test('Only this dashboard and the same Music account can request an allowed writ
   assert.equal((await send('like/like',{target:{videoId:id}})).ok,true);
   session='another';
   assert.equal((await send('like/like',{target:{videoId:id}})).unsent,true);
-  assert.equal(requests,1);
+  assert.ok((await ratings(batch)).unsent);
+  assert.equal(requests.length,3);
 });

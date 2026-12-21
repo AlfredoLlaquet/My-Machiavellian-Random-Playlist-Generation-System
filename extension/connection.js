@@ -26,7 +26,7 @@ const repeatable = new Set([
 ]);
 
 export function connectDatabase(port, account, lost, reopen, notify) {
-  const version = globalThis.browser?.runtime?.getManifest?.().version ?? '3.0.2';
+  const version = globalThis.browser?.runtime?.getManifest?.().version ?? '3.0.3';
   let sequence = 0, closed = false, opening, expected, reconnected = false;
   const waiting = new Map();
 
@@ -215,10 +215,16 @@ export async function connectMusic(tabId, checkpoint, delay, observe, notify, cl
 
   // While service is uncertain, let one pending read go first. If the
   // only work left is a new edit, it still has to wait for permission.
-  async function takeTurn(write) {
+  async function takeTurn(write, ratings) {
     for (;;) {
       await checkpoint();
       if (stopped) throw Object.assign(new Error(stopped), {fatal:true});
+      // Random Songs can use its existing selection if Music is unavailable.
+      // Leave any wait that another request started for that request to handle.
+      if (ratings) {
+        if (probe || nextRequest || !online()) throw new Error('YouTube Music is unavailable for a rating check.');
+        return;
+      }
       if (probe) { await probe; continue; }
       if (!nextRequest && !online()) postpone(null, true);
       if (stopped) throw Object.assign(new Error(stopped), {fatal:true});
@@ -252,17 +258,25 @@ export async function connectMusic(tabId, checkpoint, delay, observe, notify, cl
 
   async function post(endpoint, body, options = {}) {
     const write = !!options.write;
-    if (!write && !['browse', 'search', 'player'].includes(endpoint))
+    const ratings = endpoint === 'music/get_queue';
+    if (ratings) {
+      const ids = body?.videoIds;
+      if (write || options.continuation !== undefined || Array.isArray(body) || !Array.isArray(ids) ||
+          !Object.hasOwn(body, 'videoIds') || Object.keys(body).length !== 1 ||
+          !ids.length || ids.length > 50 || new Set(ids).size !== ids.length ||
+          ![...ids].every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id)))
+        throw Object.assign(new Error('MMRPGS refused an invalid rating request.'), {fatal:true, unsent:true});
+    } else if (!write && !['browse', 'search', 'player'].includes(endpoint))
       throw Object.assign(new Error('MMRPGS refused to send an edit as a read.'), {fatal:true, unsent:true});
     let finishRead;
-    const read = !write && new Promise(resolve => {finishRead = resolve;});
+    const read = !write && !ratings && new Promise(resolve => {finishRead = resolve;});
     if (read) reads.add(read);
     active++;
     try {
       let retries = 0;
       for (let attempt = 0; ; attempt++) {
         let release;
-        try { release = await takeTurn(write); }
+        try { release = await takeTurn(write, ratings); }
         catch (error) { throw Object.assign(error, {unsent:true}); }
         const started = now();
         let reply, error;
@@ -273,13 +287,15 @@ export async function connectMusic(tabId, checkpoint, delay, observe, notify, cl
           try { observe?.(endpoint, body, options, attempt, now() - started, reply, error); }
           catch { /* Observing a reply must never repeat an edit. */ }
           if (!error) {
-            if (!nextRequest) waits = 0;
+            if (!ratings && !nextRequest) waits = 0;
             return reply.result;
           }
           if (error.fatal || error.canceled) {
             if (error.fatal) stopped = error.message;
             throw error;
           }
+          // A failed rating lookup must never retry or delay the playlist edit.
+          if (ratings) throw error;
           const status = error.httpStatus;
           const outage = status === 429 || !online() || error.metadata?.network;
           const shared = outage || error.metadata?.retryAfterMs || [502, 503, 504].includes(status);

@@ -1,11 +1,13 @@
 """Exercise Firefox, the dashboard and the installed helper on an isolated local test site."""
 
 import base64
+from contextlib import closing
 import http.server
 import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,7 @@ ORIGIN = "https://music.youtube.com"
 TITLE = "Alfredo's __I__"
 VIDEO = "v1234567890"
 ADDED = "v1234567891"
+OTHER = "v1234567892"
 ARTIST = "UC" + "A" * 22
 
 
@@ -32,6 +35,12 @@ def track(video, name):
         entry["menu"] = {"menuRenderer": {"topLevelButtons": [{"likeButtonRenderer": {
             "likeStatus": "INDIFFERENT", "target": {"videoId": ADDED}}}]}}
     return {"musicResponsiveListItemRenderer": entry}
+
+
+def rated_song(video, rating):
+    button = {"likeButtonRenderer": {"target": {"videoId": video}, "likeStatus": rating}}
+    row = {"videoId": video, "menu": {"menuRenderer": {"topLevelButtons": [button]}}}
+    return {"content": {"playlistPanelVideoRenderer": row}}
 
 
 class Music(http.server.BaseHTTPRequestHandler):
@@ -80,7 +89,7 @@ class Music(http.server.BaseHTTPRequestHandler):
             data = {"continuationContents": {"gridContinuation": {}}}
         elif request in ("VLPLsource", "VLPLdraw"):
             identifier = request[2:]
-            videos = self.server.draw if identifier == "PLdraw" else [VIDEO]
+            videos = self.server.draw if identifier == "PLdraw" else [VIDEO, OTHER]
             data = {"contents": {"musicPlaylistShelfRenderer": {
                     "playlistId": identifier, "contents": [track(v, "Test song") for v in videos]}}}
         elif request == ARTIST:
@@ -110,8 +119,22 @@ class Music(http.server.BaseHTTPRequestHandler):
         elif endpoint == "like/like":
             assert body["target"]["videoId"] == ADDED
             data = {"status": "STATUS_SUCCEEDED"}
+        elif endpoint == "music/get_queue":
+            # Whichever two songs the draw picked, mark one as disliked.
+            # Music then fails to read the rating of the only replacement.
+            if self.server.calls.count(endpoint) == 1:
+                self.server.disliked, self.server.liked = body["videoIds"]
+                self.server.replacement, = {VIDEO, OTHER, ADDED} - set(body["videoIds"])
+                # Reverse the order to catch implementations that pair songs by position.
+                data = {"queueDatas": [rated_song(self.server.liked, "LIKE"),
+                                       rated_song(self.server.disliked, "DISLIKE")]}
+            else:
+                assert body["videoIds"] == [self.server.replacement]
+                self.send_error(503)
+                return
         elif endpoint == "playlist/create":
-            assert body["privacyStatus"] == "PRIVATE" and sorted(body["videoIds"]) == [VIDEO, ADDED]
+            assert body["privacyStatus"] == "PRIVATE" and len(body["videoIds"]) == 2
+            assert set(body["videoIds"]) == {self.server.liked, self.server.replacement}
             self.server.draw = body["videoIds"]
             data = {"playlistId": "PLdraw"}
         else:
@@ -342,7 +365,8 @@ def check_browser(home, site, archive, server, first, *, verify_requests=None, t
         expected = ["FEmusic_liked_playlists", "library continuation", "VLPLsource", ARTIST, "MPRE_one",
                     "playlist/create", "browse/edit_playlist"]
         if not first:
-            expected += ["browse/edit_playlist", "like/like", "playlist/create", "VLPLdraw"]
+            expected += ["browse/edit_playlist", "like/like", "music/get_queue", "music/get_queue",
+                         "playlist/create", "VLPLdraw"]
         if verify_requests:
             verify_requests(first)
         else:
@@ -372,9 +396,17 @@ def main():
                 archive = make_test_extension(home, site, first)
                 server.result = None
                 check_browser(home, site, archive, server, first)
+            database, = (home / "MMRPGS").glob("*/MMRPGS.sqlite")
+            with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as saved:
+                ratings = dict(saved.execute("SELECT id, rating FROM songs"))
+                assert ratings == {server.disliked: "dislike", server.liked: "like",
+                                   server.replacement: "like" if server.replacement == ADDED else "unknown"}, ratings
+                assert dict(saved.execute("SELECT video, rating FROM entries")) == ratings
+                assert {row[0] for row in saved.execute("SELECT video FROM pool")} == set(server.draw)
         finally:
             server.shutdown()
-    print("Firefox verified diagnostic reports, resumed additions and ran all five tools without rereading the collection.")
+    print("Firefox verified reports, resumed additions and ran all five tools without rereading the collection. "
+          "Random Songs replaced a disliked song and kept its replacement after a failed rating check.")
 
 
 if __name__ == "__main__":

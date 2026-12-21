@@ -597,7 +597,7 @@ class SavedCollection(unittest.TestCase):
             self.assertTrue(unchanged.execute("SELECT value FROM settings WHERE key='identity'").fetchone())
 
 
-def request(op, data=None, identifier=7, account="account A", version="3.0.2"):
+def request(op, data=None, identifier=7, account="account A", version="3.0.3"):
     return encode({"op": op, "id": identifier, "account": account, "version": version, "data": data or {}})
 
 
@@ -637,7 +637,7 @@ class FirefoxConnection(unittest.TestCase):
             ]
             serve(directory, io.BytesIO(b"".join(messages)), output)
             handshake, outdated, missing = decoded(output.getvalue())
-            self.assertEqual(handshake["result"], {"version": "3.0.2"})
+            self.assertEqual(handshake["result"], {"version": "3.0.3"})
             for failure in (outdated, missing):
                 self.assertFalse(failure["ok"])
                 self.assertIn("same MMRPGS download", failure["error"])
