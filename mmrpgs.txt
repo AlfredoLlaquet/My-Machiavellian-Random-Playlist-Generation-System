@@ -5,7 +5,7 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-MMRPGS 3.0.2 combines the five Music tools in one Firefox extension.
+MMRPGS 3.0.3 combines the five Music tools in one Firefox extension.
 A local Python 3.11 or newer helper keeps separate SQLite databases
 per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
@@ -112,15 +112,17 @@ issuing requests after outstanding work settles. Resume continues that run.
 Cancel also interrupts waits and leaves confirmed results and uncertain
 edits on disk. Check for cancellation before dispatch and after every wait.
 
-Give each Music request 45 seconds. A 401 response or evidence that the
-session expired stops requests. A 403 denial confined to one resource can
-leave other work available. Treat errors inside successful HTTP replies,
-missing results, repeated pages and conflicting identifiers explicitly.
-A playlist page with both valid entries and an error notice can be
-incomplete. Check the target of continuation pages, reject empty song
-records and distinguish recognized empty results from error text. Missing
-links for matching artists and listed releases leave reads unfinished.
-Preserve complete data and independently identified releases.
+Allow five seconds for each Random Songs rating request. Give every
+other Music request 45 seconds. A 401 response or evidence that the
+session expired stops requests. A 403 denial confined to one resource
+can leave other work available. Treat errors inside successful HTTP
+replies, missing results, repeated pages and conflicting identifiers
+explicitly. A playlist page with both valid entries and an error notice
+can be incomplete. Check the target of continuation pages, reject empty
+song records and distinguish recognized empty results from error text.
+Missing links for matching artists and listed releases leave reads
+unfinished. Preserve complete data and independently identified
+releases.
 
 An overall success can conceal a conflicting result for one song or a
 negative subscription state for the requested channel. Inspect individual
@@ -135,16 +137,21 @@ first. Playlist and album retries wait 2 and 10 seconds plus up to 20
 percent. Artist, name and release retries wait 1 and 3 seconds plus up to
 249 milliseconds. A missing or forbidden resource needs no rapid retries.
 
-All workers share delays for HTTP 502 through 504, a Retry-After header,
-a network outage or a rate limit. Offline status, network failures and
-HTTP 429 use successively longer waits of 5, 15, 30, 60, 120 and 240
-seconds, with up to 10 percent added at random. Honor a longer Retry-After
-value in seconds or as an HTTP date. Count simultaneous failures in one
-wait. Give one pending read priority when service might have recovered.
-A successful reply outside the wait restores the short initial delay.
-An outage that outlasts all six waits, or a required wait over 15 minutes,
-leaves the operation for manual recovery. Outage retries do not spend each
-item's attempts. A wait must never trigger another copy of a Music edit.
+A music/get_queue request reads ratings once. Never send it as an edit
+or let it start a retry or a shared delay. Skip it if a wait is already
+in progress. Keep cancellation, account checks and session expiry in force.
+
+For other requests, all workers share delays for HTTP 502 through 504, a
+Retry-After header, a network outage or a rate limit. Offline status,
+network failures and HTTP 429 use successively longer waits of 5, 15,
+30, 60, 120 and 240 seconds, with up to 10 percent added at random.
+Honor a longer Retry-After value in seconds or as an HTTP date. Count
+simultaneous failures in one wait. Give one pending read priority when
+service might have recovered. A successful reply outside the wait
+restores the short initial delay. An outage that outlasts all six waits,
+or a required wait over 15 minutes, leaves the operation for manual
+recovery. Outage retries do not spend each item's attempts. A wait must
+never trigger another copy of a Music edit.
 
 Collection and album credits
 
@@ -266,10 +273,35 @@ Five Music tools
   checks give no verdict. Save the exact order before creating a private
   listening playlist. Never accept a collection playlist as the target.
 
+  Before creation and each addition, including retries and resumed
+  additions, ask the signed-in Music tab for the current ratings of the
+  next 1 to 50 distinct video IDs. Use music/get_queue with videoIds.
+  Never read a numbered playlist for this purpose. Match each queue row
+  by its primary video ID. Accept a matching rating or a clear current
+  state of the rating controls. Never mistake an offered action for a
+  current rating. A missing or ambiguous result keeps the song and its
+  saved rating. A failed rating lookup ends only the rating checks for
+  the current run. Do not retry the lookup, wait, or request a decision.
+
+  Save clear likes, dislikes and unrated results on all copies of the
+  same video together. Update affected playlist revisions, song records
+  and eligibility. Keep pending edits and Like reviews separate. Never
+  change a rating on Music while making a listening playlist.
+
+  Skip explicit dislikes. Keep the other songs in order. Try up to three
+  groups of replacements for each batch. Count all retained songs against
+  the artist limit, including future groups. Apply the same playback
+  choice to replacements and check their ratings. Save the revised
+  selection before sending the edit. If replacements run out, report the
+  shorter result. Never send an empty batch or create an empty playlist.
+  A selection from 3.0.2 has no recorded playback choice. In that case
+  check ratings and use saved availability for replacements.
+
   Send at most 50 songs at a time. Repeat creation only after a definite
   refusal or an unsent request and an explicit choice. For a lost creation
   reply, verify a pasted destination's name, permission and song order.
-  “Finish saved playlist” checks only that destination. A shorter first
+  “Finish saved playlist” checks the destination before it checks ratings
+  or replaces anything. Keep the confirmed songs intact. A shorter first
   part of the selection must contain all confirmed songs. Wait 2, 5 and
   10 seconds between rechecks and require the last two results to agree.
   Stop on hidden, reordered, extra or unidentified songs.
@@ -530,9 +562,9 @@ For a new version, set matching versions in extension/manifest.json and
 native/host.py. Check the fallback version in extension/connection.js,
 the tests, scripts/package.py, README.md, mmrpgs.txt and BETTER_AGENTS.md.
 Update the packaged instructions, links and module lists. Keep previous
-release archives and checksums intact. The upgrade tests use the actual
-installers/MMRPGS-3.0.1.zip. Never include a profile, private database,
-credentials or test data in the archive.
+release archives and checksums intact. Use the original 3.0.1 and 3.0.2
+archives in installers for upgrade tests. Never include a profile,
+private database, credentials or test data in the archive.
 
 Use the FreeBSD 15.1 QEMU desktop from agenttools under the normal tester
 account. Install Python 3.11, py311-sqlite3, Firefox, Node.js and npm in
@@ -574,7 +606,7 @@ and contents of each member. Test the distribution itself every time.
 For changes to the extension, helper or package, run these browser checks
 from the project directory on FreeBSD. Repeat them with the candidate ZIP.
 Extract the entire archive and copy all three scripts into a tests folder
-inside the extracted MMRPGS-3.0.2 folder. Run the same commands from that
+inside the extracted MMRPGS-3.0.3 folder. Run the same commands from that
 folder. Use the extension and helper supplied by the ZIP without rebuilding
 or copying any other program files into the extracted folder.
 
@@ -599,9 +631,12 @@ The first script checks a missing list after 424 playlist IDs. Compare
 the diagnostic preview with the text passed to the clipboard and download
 controls without changing the desktop clipboard. Reject an addition to a
 new playlist, restart Firefox and check the saved report. The first Music
-request after restart must be the saved edit, followed by a Like, private
-listening playlist creation and a read of that listening playlist. Reject
-any second collection or artist scan. The dashboard script modifies only
+request after restart must be the saved edit, followed by a Like,
+two rating lookups, private listening playlist creation and a read of
+that listening playlist. Reverse the first two ratings. Return HTTP 503
+for the replacement. Check that the disliked song is skipped, the
+replacement stays, the local ratings agree and no second collection
+scan, artist scan or retry occurred. The dashboard script modifies only
 its disposable helper to simulate a failed status read, refusal to store a
 report and disconnection. Check keyboard operation, local search, account
 changes and preservation of exports.
@@ -616,13 +651,15 @@ After restarting Firefox expect no Music requests until Resume refresh,
 then only the outstanding playlist and its album. Record actual elapsed
 time. Distinguish a shortened run from a full overnight test.
 
-Also verify a real 3.0.1 helper installation in a disposable home with a
-custom collection folder. Preserve a database and backup with unfinished
-work. Follow the README update procedure. Check version mismatches,
-a second account, the missing album choice, completed and draft scans,
-pending edits and the latest report. Restore the backup and confirm that
-no older operation repeats an edit. Uninstall and verify that the local
-collection and backups remain.
+Also verify upgrades from the real 3.0.1 and 3.0.2 helper installations.
+For each version, use a disposable home with a custom collection folder.
+Save a backup with unfinished work. Follow the README update procedure.
+Check version mismatches, a second account, the album choice or its
+absence, completed and draft scans, pending edits and the latest report.
+Resume a listening playlist with 50 confirmed songs. Replace a disliked
+song in position 51 and check every saved copy of that video. Restore
+the backup and confirm that no older operation repeats an edit.
+Uninstall and verify that the local collection and backups remain.
 
 On Linux, allow several gigabytes of free disk space. Run the separate
 scale test from the project directory.
