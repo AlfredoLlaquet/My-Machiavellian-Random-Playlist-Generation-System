@@ -4,7 +4,7 @@ Created and directed by **Alfredo Llaquet-Alsina**. Implemented by **ChatGPT**.
 
 MMRPGS brings **Add Songs**, **Random Songs**, **List Artists**, **Delete Duplicates** and **Like Songs** together in one Firefox extension. Read your numbered YouTube Music playlists once. From then on, the five tools share a collection saved on your computer. You decide when to read any of those playlists again.
 
-[Download MMRPGS 3.0.3 for Firefox](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v3.0.3/MMRPGS-3.0.3.zip) · [SHA-256 checksum](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v3.0.3/MMRPGS-3.0.3.zip.sha256)
+[Download MMRPGS 4.0.0 for Firefox](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v4.0.0/MMRPGS-4.0.0.zip) · [SHA-256 checksum](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v4.0.0/MMRPGS-4.0.0.zip.sha256)
 
 ## Contents
 
@@ -46,22 +46,24 @@ The FreeBSD instructions below cover both parts of the download. Firefox loads t
 
 ### Update an existing installation
 
-1. Close the MMRPGS dashboard. Extract [MMRPGS-3.0.3.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v3.0.3/MMRPGS-3.0.3.zip) into its own folder. Keep the extracted folder.
-2. Under the same desktop login you use for Firefox, open a terminal in `MMRPGS-3.0.3`, the folder containing `START-HERE.txt`. Run `python3.11 native/install.py` to replace the helper. Omit `--directory` to keep your current collection folder.
-3. If you’re upgrading from 3.0.0 or 3.0.1, allow space for an extra copy of your database. The helper makes a safety copy before converting it. Version 3.0.2 already uses the current database format. [Load the new extension and open the dashboard](#open-mmrpgs-each-time-you-start-firefox).
+1. Close the MMRPGS dashboard. Extract [MMRPGS-4.0.0.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v4.0.0/MMRPGS-4.0.0.zip) into its own folder. Keep the extracted folder.
+2. Under the same desktop login you use for Firefox, open a terminal in `MMRPGS-4.0.0`, the folder containing `START-HERE.txt`. Run `python3.11 native/install.py` to replace the helper. Omit `--directory` to keep your current collection folder.
+3. If you’re upgrading from 3.0.0 or 3.0.1, allow space for an extra copy of your database. The helper makes a safety copy before converting it. Versions 3.0.2 and 3.0.3 already use the current database format. [Load the new extension and open the dashboard](#open-mmrpgs-each-time-you-start-firefox).
 
-Keep using your saved collection. If **Collection** shows **Choose before resuming**, the previous version left a refresh unfinished without recording your album preference. Choose **Read album credits for List Artists** or **Leave album credits for later**, then **Resume refresh**. Version 3.0.3 remembers either choice.
+**Continuing a stopped Add Songs request from 3.0.3?** Open **Add Songs** under the same Music account. Choose **Resume artist scan**. The new helper compares the songs already found with your saved collection and can begin adding them while it finishes the outstanding reads. There is no need to enter the artists again. If the scan already finished and only additions remain, choose **Resume additions**.
+
+Keep using your saved collection. If **Collection** shows **Choose before resuming**, the previous version left a refresh unfinished without recording your album preference. Choose **Read album credits for List Artists** or **Leave album credits for later**, then **Resume refresh**. Version 4.0.0 remembers either choice.
 
 ### Set up the helper once
 
-1. Download [MMRPGS-3.0.3.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v3.0.3/MMRPGS-3.0.3.zip) and extract the whole archive. Keep the extracted `MMRPGS-3.0.3` folder somewhere convenient. Firefox will use that folder every time you load the extension.
+1. Download [MMRPGS-4.0.0.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v4.0.0/MMRPGS-4.0.0.zip) and extract the whole archive. Keep the extracted `MMRPGS-4.0.0` folder somewhere convenient. Firefox will use that folder every time you load the extension.
 2. On FreeBSD 15.1 you need Firefox and Python with SQLite support. If those packages are missing, run the following command as root in a terminal.
 
    ```sh
    pkg install firefox python311 py311-sqlite3
    ```
 
-3. As the person who runs Firefox, open a terminal in the extracted `MMRPGS-3.0.3` folder. You should see `START-HERE.txt` and the folders `extension` and `native`. Run the following command **without root privileges**.
+3. As the person who runs Firefox, open a terminal in the extracted `MMRPGS-4.0.0` folder. You should see `START-HERE.txt` and the folders `extension` and `native`. Run the following command **without root privileges**.
 
    ```sh
    python3.11 native/install.py
@@ -78,7 +80,7 @@ Choose a local disk with room for the database and any backups. Each backup take
 ### Open MMRPGS each time you start Firefox
 
 1. Enter `about:debugging#/runtime/this-firefox` in Firefox’s address bar. If an earlier MMRPGS version still appears under **Temporary Extensions**, click **Remove** beside that version.
-2. Choose **Load Temporary Add-on** and select `extension/manifest.json` inside `MMRPGS-3.0.3`.
+2. Choose **Load Temporary Add-on** and select `extension/manifest.json` inside `MMRPGS-4.0.0`.
 3. Open [YouTube Music](https://music.youtube.com/), sign in to the account you want to use and wait for the page to finish loading.
 4. Click the **MMRPGS** record icon in Firefox’s Extensions menu or on the toolbar. Firefox opens the dashboard in another tab and starts the helper automatically.
 
@@ -134,6 +136,10 @@ Under **Browse saved songs**, enter a song, artist, album or video ID and choose
 
 In **Collection**, **Database and backups** shows the exact database path. Backups are optional. **Back up now** saves a dated copy in the account’s `backups` folder, including artist choices and unfinished work. For protection against disk failure, copy a completed backup to a separate disk.
 
+The list shows each backup’s date and time in your time zone, its size and its filename. New copies also say whether you chose **Back up now** or the helper made a safety copy before upgrading or restoring the database. Older copies have no record of the reason.
+
+To remove one copy, select the backup, choose **Delete backup**, check the filename and confirm. Deletion is permanent. Your working collection, other backups and playlists on YouTube Music stay in place.
+
 **Restoring replaces your local collection, choices and unfinished work. It cannot undo edits on YouTube Music.** Settle any unconfirmed edits first. Allow space for a safety copy of the current database and a working copy of the backup. Select the dated backup, choose **Restore backup** and confirm.
 
 MMRPGS keeps your latest diagnostic report. It also checks for playlists added or changed since the backup. Review the restored jobs before resuming them. If a refresh is outstanding, resume or end it to see the playlist list. Select the playlists marked **Check after restore** and choose **Refresh selected playlists**. Hidden entries or missing IDs can prevent MMRPGS from confirming a previous edit.
@@ -154,20 +160,35 @@ For an artist address containing `/channel/`, copy the ID after `/channel/`. An 
 
 Between scans, open **Saved artist choices** to review selections and exclusions. **Forget choices for this name** clears only that name after you confirm. **Forget all choices** clears every saved decision. Songs already added stay in Music.
 
-Add Songs keeps reading the artists and releases it can identify while other names await a decision or a retry. It compares songs by video ID with your saved collection. You can finish the artist scan while some playlists are unread. Before adding songs, read those playlists and refresh any marked **Check after restore**. If discovery missed a playlist or Music hid a track, Add Songs cannot check for copies there.
+Once Add Songs has checked the names and channel IDs, it works through releases as it finds them. It compares songs by video ID with your saved collection and adds missing songs along the way. It can work on selected artists while other names await your decision. If a link is missing or one track is unreadable, Add Songs keeps the useful results and continues.
+
+The progress panel explains how far the request has gone.
+
+- **Names and IDs checked** shows how many entries Add Songs has looked up. Several entries can identify one artist. A single name can also identify several people.
+- **Artists processed** counts artists whose catalogs Add Songs has finished checking. **Known releases left** can grow as more releases turn up. Several artists can share a release. Add Songs reads each distinct release once unless that read needs a retry.
+- **Distinct songs found** includes songs already in your collection. **Songs added** counts confirmed additions. **Waiting to add** counts the songs still in the queue.
+- **Elapsed time** starts when you begin or resume. **Time running** excludes pauses. Speeds use the work completed during that running time. Totals and the average number of distinct songs per release include earlier sessions.
+- The panel shows the proportion of incomplete catalogs, missing links, skipped releases and unreadable tracks separately. A release that fails three times contributes one skipped release.
+
+The operation log follows the latest entry. Scroll up or choose **Pause scrolling** to read earlier lines while work continues. **Show latest** resumes scrolling. The panel shows up to 300 recent lines. **Copy entire log** copies every line from this run, even while the tool is working. This private log can include artist names, release titles and playlist details. For troubleshooting, use the [diagnostic report](#share-a-diagnostic-report) to leave those details out. Closing the dashboard clears the log. Saved progress stays on disk.
+
+If a known playlist has never been read or needs checking after a restore, Add Songs can still save the releases. It waits to add songs until it can check those playlists for copies. If discovery missed a playlist or Music hid a track, Add Songs cannot check for copies there.
 
 Each destination must have at least 500 free places when Add Songs selects it. Add Songs fills that playlist up to 5,000 entries before moving on. When necessary, Add Songs creates the next numbered private playlist and saves its ID immediately. Each request sends up to 50 songs.
 
 ### Resume Add Songs
 
-**Last completed artist scan** means the artist and song reading is complete. Even if Music accepted zero songs, open **Songs found in this scan** to see the results, including songs you already had. An unfinished new scan stays separate. Once you finish the new scan and settle any unconfirmed edit, the new results replace the earlier list of songs waiting to be added. To keep the earlier list instead, choose **Discard unfinished scan** or **Discard new scan**, whichever appears.
+**Pause** and **Resume** control the current run. **Cancel** stops it and keeps confirmed additions and unfinished work. After restarting Firefox, open the dashboard under the same account and return to Add Songs.
+
+**Last completed artist scan** means that reading has finished. The panel shows how many songs still need adding. Open **Songs found in this scan** to see the individual results. If you start a new request while an older one has songs waiting, the new results replace that list only after reading finishes and any unconfirmed edit is settled. **Discard unfinished scan** removes the unfinished request and its queue. Songs already added to Music stay there.
 
 | Where work stopped | How to continue |
 | --- | --- |
-| An artist or release could not be read | **Resume artist scan** retries unfinished reads. **Skip failed reads and continue** deliberately leaves those results out. |
+| You stopped while Add Songs was reading releases | **Resume artist scan** reuses the saved releases, finishes outstanding reads and continues adding missing songs. |
+| A link, track or release was unreadable | Add Songs records the omission and continues on its own. |
 | Reading finished while an earlier edit still needed checking | Check that edit. Choose **Resume artist scan** to use the new results without reading the artists again. |
 | The playlist was created but the next edit failed | Choose **Resume additions**. The tool already has the destination ID. |
-| Music might have accepted some songs | Choose **Check this playlist**. Only the affected destination is read. Review the remaining count, then choose **Resume additions**. |
+| Music might have accepted some songs | Choose **Check this playlist**. Only the affected destination is read. Review the remaining count, then choose **Resume artist scan** or **Resume additions**, whichever appears. |
 | Creation may have succeeded but Music never returned an ID | Look for the expected numbered playlist in your Music library. Open it, paste its address into Add Songs and choose **Read and use this playlist**. Choose **No playlist was created** only after establishing that Music never created it. |
 | You created a numbered playlist yourself | Open **Use a playlist you created manually**, paste the address of an editable playlist with at least 500 free places and choose **Read and use this playlist**. Then resume the additions. |
 
@@ -218,7 +239,7 @@ Under **Likes to check**, open the song in Music and inspect its rating. If you 
 
 - **An operation stopped.** Read the result at the bottom of the dashboard, then use the recovery control in that tool. For a stopped refresh, [check what remains in Collection](#when-a-playlist-fails). You can leave the dashboard open.
 - **The dashboard could not show the latest saved result.** Choose **Reload saved progress**. This reloads the local controls without repeating an edit.
-- **Firefox cannot reach the helper.** Close other dashboards for the same account. Verify that you installed the matching helper under the desktop login that runs Firefox. If needed, rerun `python3.11 native/install.py` from `MMRPGS-3.0.3`. Choose **Reconnect**.
+- **Firefox cannot reach the helper.** Close other dashboards for the same account. Verify that you installed the matching helper under the desktop login that runs Firefox. If needed, rerun `python3.11 native/install.py` from `MMRPGS-4.0.0`. Choose **Reconnect**.
 - **The Music tab closed, reloaded or switched accounts.** Close the dashboard and reopen it from the correct, signed-in Music tab.
 - **The collection appears empty.** Verify the Music account and the folder printed by the installer before refreshing. Choosing a different folder changes where the helper looks. It does not move your data.
 - **The versions differ.** [Update the helper and extension together](#update-an-existing-installation). Keep your existing database and backups.
@@ -374,9 +395,9 @@ The browser sends one complete playlist at a time to the helper. Searches return
 
 Version 3.0.1 stopped reading playlists after the third failure anywhere in the run. Even one failure could prevent the requested album work from starting. Increasing the limit would still have left a single inaccessible playlist in charge of the entire night. In 3.0.2 [the album reader](extension/albums.js) takes turns with [playlist retries](extension/collection.js). The [helper](native/albums.py) keeps the outstanding albums on disk. Up to three requests run together. If one fails, MMRPGS can save the others. A playlist recovered later can introduce new albums without restarting either job.
 
-[Add Songs](extension/imports.js) treats a matching artist without a channel address or a listed release without a link as an incomplete read. [The helper](native/imports.py) keeps drafts separate from completed artist scans. It records the exact destination and up to 50 video IDs before each addition. Confirmed edits update both the collection and the outstanding song count in one transaction. A lost reply leaves enough information to check just the affected playlist.
+[Add Songs](extension/imports.js) resolves names and channel IDs first because a second artist with the same name can make a text credit ambiguous. A missing artist address can affect that decision. A missing release link affects only that entry. Add Songs saves each page’s release addresses before requesting the next page. It can read up to three releases at once. One writer sends additions, beginning with the first eligible songs. It combines smaller groups to reduce requests and sends short groups regularly as the scan progresses.
 
-[The other four tools](native/actions.py) share the same collection. The helper keeps a compact sequence of eligible video IDs and updates artist counts as songs change. Random Songs draws positions from that sequence and saves the selected order before playlist creation. A playlist entry ID distinguishes repeated copies of the same video during removal. Like Songs accepts a successful dispatch without a verification read. Each tool preserves unconfirmed edits separately so other work can continue.
+[The helper](native/imports.py) records the exact destination and up to 50 video IDs before each addition. Each confirmation updates the collection, available album credits and the outstanding song count in one transaction. A lost reply leaves enough information to check just the affected playlist. [The progress panel](extension/import-progress.js) keeps the full log in memory in groups of 500 lines. Updating only the last 300 lines on screen keeps the cost of each update independent of the length of the run.
 
 [Random Songs](extension/ratings.js) sends the next group of video IDs to `music/get_queue` through the signed-in Music tab. It matches the primary recording in each reply by video ID, even if Music changes the order or omits a song. A menu item offering to dislike a song says what clicking it would do. Only an unambiguous current rating changes the database. A missing rating leaves the saved value intact.
 
@@ -419,6 +440,10 @@ For a new version, update [the manifest](extension/manifest.json) and [the helpe
 
 ### What the tests covered
 
+The 4.0.0 [Add Songs tests](tests/imports.test.mjs) include 340 simulated artists. In that test 292 catalogs each have a missing release link, four additional releases are unreadable and every artist has one usable release. The test requires all 340 songs to reach the destination exactly once. Other tests interrupt an edit, reopen a stopped request from the [3.0.3 helper](tests/test_imports.py), and compare the visible log with the full clipboard copy.
+
+In a separate upgrade test, the 3.0.3 helper saved a simulated request with 977,765 distinct songs, 292 unfinished artists and four unread releases. The 4.0.0 helper recognized 50 songs already in the collection. After another 50 additions were confirmed, the test closed and reopened the database. Add Songs kept the confirmed additions and offered the next 50 songs.
+
 MMRPGS 3.0.3 passed 208 JavaScript tests and 60 standard Python tests on both FreeBSD 15.1 and Linux. The FreeBSD tests used Python 3.11.18 with SQLite 3.54.1. The large database test runs separately on Linux. Both FreeBSD builds, with Node.js 20.20.2 and 24.24.0, reproduced the 35 files in the Linux ZIP and the same checksum. The seven standalone installers remain unchanged.
 
 On both FreeBSD and Linux, upgrades from 3.0.1 and 3.0.2 kept the custom collection folder, backup and unfinished work. In each case the helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
@@ -427,7 +452,7 @@ Using the extracted 3.0.3 download and simulated Music replies, Random Songs dre
 
 The Firefox tests use a simulated Music website on the same computer, disposable home directories and fresh Firefox profiles. A temporary copy of the extension points to the simulation, opens the dashboard at startup and loads a script to operate its controls. These tests exercise the real browser and local storage. They cannot establish how the live website will respond.
 
-- [The two-session test](tests/firefox_smoke.py) checks an incomplete library list and captures the diagnostic text passed to the clipboard and download controls. Music then refuses an addition to a new playlist. After Firefox restarts, the test checks the saved report, resumes the edit and uses the other four tools. The simulated site returns two ratings in reverse order, then fails to read the replacement’s rating. The test checks the finished playlist, saved ratings and exact request order. An extra rating attempt or a second collection scan fails the test.
+- [The two-session test](tests/firefox_smoke.py) checks an incomplete library list and captures the diagnostic text passed to the clipboard and download controls. It creates two backups, cancels a deletion and removes the selected copy. Music then refuses an addition to a new playlist. The test checks the live counters and the operation log copied to the clipboard. After Firefox restarts, the test checks the saved report, resumes the edit and uses the other four tools. The simulated site returns two ratings in reverse order, then fails to read the replacement’s rating. The test checks the finished playlist, saved ratings and exact request order. An extra rating attempt or a second collection scan fails the test.
 - [The dashboard test](tests/firefox_dashboard.py) exercises keyboard controls, saved searches, account changes and exports. It modifies the disposable helper to simulate a failed status read, a disk error while saving a report and a lost connection.
 - [The unattended refresh](tests/firefox_refresh.py) presents 424 library entries with 322 numbered playlists. Three playlist reads fail, and the next playlist has 3,300 entries. Album reading begins with 319 playlists saved. The first 24 album reads fail too. The test expects 321 playlists saved, including two recoveries. After restart it expects silence until **Resume refresh**, then just the outstanding playlist and its album. The test uses a real clock and a short simulated service delay. It does not run overnight by default.
 

@@ -61,10 +61,10 @@ export function createImportProgress(el) {
       metrics({requests:'Names and IDs checked', choices:'Choices needed', artists:'Artists processed',
         artistsLeft:'Artists left', releases:'Releases read / found', releasesLeft:'Known releases left'}),
       metrics({found:'Distinct songs found', existing:'Already in collection', added:'Songs added',
-        waiting:'Waiting to add', created:'Playlists created', average:'Songs found per release'}),
+        waiting:'Waiting to add', created:'Playlists created', average:'Songs per release'}),
       metrics({elapsed:'Elapsed time', active:'Time running', releaseSpeed:'Releases read per minute',
         songSpeed:'Songs added per minute', retry:'Reads awaiting retry', recovered:'Reads recovered'}),
-      metrics({artistsPartial:'Incomplete artists', links:'Missing release links', missed:'Releases skipped',
+      metrics({artistsPartial:'Incomplete artist catalogs', links:'Missing release links', missed:'Releases skipped',
         tracks:'Unreadable tracks'}),
       el('small', {class:'muted'}, 'Totals include saved work. More releases may turn up as artists are read. ' +
         'Speeds exclude pauses and earlier runs. Percentages show the share of each type checked so far.')),

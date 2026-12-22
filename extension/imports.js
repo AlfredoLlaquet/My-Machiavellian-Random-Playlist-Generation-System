@@ -268,11 +268,13 @@ export async function scanArtists(ui, request, replace, writer) {
     scan = await ui.db('imports.stage', {job, stage, item, ...result});
     if (stage === 'artist' && !result.error) {
       ui.report('Finished checking ' + label + ' · ' + format(scan.artistsRead + scan.artistsPartial) +
-        ' of ' + format(scan.matched) + ' artists processed.');
+        ' of ' + format(scan.matched) + (scan.matched === 1 ? ' artist processed.' : ' artists processed.'));
     }
     if (stage === 'release' && !result.error) {
-      ui.report((result.warning ? 'Kept partial results for ' : 'Read ') + (result.title || item) +
-        ' (' + item + ') · ' + format(result.rows.length) + ' usable tracks · ' +
+      const title = result.title && result.title !== item ? result.title + ' (' + item + ')' : item;
+      const outcome = result.warning ? (result.rows.length ? 'Kept partial results for ' : 'Skipped ') : 'Read ';
+      ui.report(outcome + title + ' · ' + format(result.rows.length) +
+        (result.rows.length === 1 ? ' usable track · ' : ' usable tracks · ') +
         songCount(scan.newlyFound) + ' new to this request.');
     }
     reportScan();
@@ -317,7 +319,7 @@ export async function scanArtists(ui, request, replace, writer) {
             albums.clear();
             const count = scan.releases - previous;
             if (count) {
-              ui.report(name + ' · Found ' + format(count) + ' more releases.');
+              ui.report(name + ' · Found ' + format(count) + (count === 1 ? ' new release.' : ' new releases.'));
               reportScan();
               await readReleases();
             }
