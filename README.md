@@ -444,9 +444,9 @@ The 4.0.0 [Add Songs tests](tests/imports.test.mjs) include 340 simulated artist
 
 In a separate upgrade test, the 3.0.3 helper saved a simulated request with 977,765 distinct songs, 292 unfinished artists and four unread releases. The 4.0.0 helper recognized 50 songs already in the collection. After another 50 additions were confirmed, the test closed and reopened the database. Add Songs kept the confirmed additions and offered the next 50 songs.
 
-MMRPGS 3.0.3 passed 208 JavaScript tests and 60 standard Python tests on both FreeBSD 15.1 and Linux. The FreeBSD tests used Python 3.11.18 with SQLite 3.54.1. The large database test runs separately on Linux. Both FreeBSD builds, with Node.js 20.20.2 and 24.24.0, reproduced the 35 files in the Linux ZIP and the same checksum. The seven standalone installers remain unchanged.
+MMRPGS 4.0.0 passed 214 JavaScript tests and 62 standard Python tests on FreeBSD 15.1 and Linux. The FreeBSD builds used Python 3.11.18 with SQLite 3.54.1. Node.js 20.20.2 and 24.24.0 both reproduced the 36-file Linux ZIP and its checksum byte for byte. The seven standalone installers remain unchanged.
 
-On both FreeBSD and Linux, upgrades from 3.0.1 and 3.0.2 kept the custom collection folder, backup and unfinished work. In each case the helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
+On both FreeBSD and Linux, upgrades to 4.0.0 from 3.0.1, 3.0.2 and 3.0.3 kept the custom collection folder, backup and unfinished work. In each case the helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
 
 Using the extracted 3.0.3 download and simulated Music replies, Random Songs drew 5,000 distinct songs from a collection of 1,534,500. It replaced 100 dislikes and respected the artist limit. After a restart, the database still identified all 100 dislikes. In a separate draw of 500 songs, the first rating request failed. Random Songs added all 500 songs without another rating request.
 
@@ -456,7 +456,9 @@ The Firefox tests use a simulated Music website on the same computer, disposable
 - [The dashboard test](tests/firefox_dashboard.py) exercises keyboard controls, saved searches, account changes and exports. It modifies the disposable helper to simulate a failed status read, a disk error while saving a report and a lost connection.
 - [The unattended refresh](tests/firefox_refresh.py) presents 424 library entries with 322 numbered playlists. Three playlist reads fail, and the next playlist has 3,300 entries. Album reading begins with 319 playlists saved. The first 24 album reads fail too. The test expects 321 playlists saved, including two recoveries. After restart it expects silence until **Resume refresh**, then just the outstanding playlist and its album. The test uses a real clock and a short simulated service delay. It does not run overnight by default.
 
-All three tests passed with the extracted 3.0.3 download in Firefox 162.0.2 on FreeBSD and Firefox 153.5.1 ESR on Linux. The unattended refresh made 671 requests in about six minutes on FreeBSD under QEMU and about two minutes on Linux. After a restart, **Resume refresh** made just two requests on each system to finish with 322 playlists and 321 album credits. A full night remains untested.
+All three tests passed in Firefox 162.0.2 on FreeBSD 15.1 under QEMU, first with the 4.0.0 source and then with the extracted ZIP. The extracted copy made 671 simulated requests in 310.6 seconds. After a restart, **Resume refresh** made two requests in 5.3 seconds to finish with 322 playlists and 321 album credits. The test did not run overnight.
+
+On Debian 13, Firefox 153.5.1 ESR passed the two-session test and keyboard test before the last adjustments to the layout and wording. A separate check with the final ZIP verified that pausing stops the active clock, elapsed time keeps advancing and the log can be copied while work is in progress.
 
 [The separate scale test](tests/test_database.py) saves 1,534,500 synthetic songs in 341 playlists, reopens the collection before the final playlist and processes 153,450 album credits. It measures two 2,000-song selections, one 5,000-song selection and a local list of 10,000 artists. Those operations exclude Firefox, network requests and playlist creation. To repeat the test, allow several gigabytes of free disk space and run the following command.
 
@@ -464,4 +466,4 @@ All three tests passed with the extracted 3.0.3 download in Firefox 162.0.2 on F
 MMRPGS_SCALE_TEST=1 python3.11 -m unittest discover -s tests -p test_database.py
 ```
 
-In one Linux run with 3.0.3, reopening after 340 playlists and resuming the last one took 0.004 seconds. The helper returned 45,530 bytes without scanning all the songs. The completed database occupied 821,358,592 bytes. After reopening, the 2,000-song selections took 0.187 and 0.044 seconds. Selecting 5,000 took 0.083 seconds and listing the artists took 0.111 seconds. Your collection and hardware will affect the results.
+On the Debian 13 desktop under QEMU, reopening after 340 playlists and resuming the last one took 0.112 seconds. The 4.0.0 helper returned 45,536 bytes without scanning all the songs. The completed database occupied 821,358,592 bytes. After reopening, the 2,000-song selections took 3.473 and 0.550 seconds. Selecting 5,000 took 1.241 seconds and listing the artists took 2.141 seconds. Your collection and hardware will affect the results.
