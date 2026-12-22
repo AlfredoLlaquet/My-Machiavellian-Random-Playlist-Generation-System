@@ -720,9 +720,18 @@ or copying any other program files into the extracted folder.
 Firefox 162 refuses WebDriver keystrokes on extension pages. The
 MMRPGS_DESKTOP_KEYS setting opens a visible test window and sends the
 keys through X11. Use a disposable desktop with DISPLAY set to its X11
-display. Leave the keyboard and mouse alone while the test runs. On a
-Firefox version that allows WebDriver keystrokes in extension pages,
-omit MMRPGS_DESKTOP_KEYS=1 to run without a visible window.
+display. Keep the DISPLAY value supplied by the controller. Check the
+display with xdpyinfo before testing. Leave the keyboard and mouse alone
+while the test runs. On a Firefox version that allows WebDriver keystrokes
+in extension pages, omit MMRPGS_DESKTOP_KEYS=1 to run without a visible window.
+
+On the FreeBSD 15.1 test desktop, UFS can change a new backup's metadata
+timestamp just after the helper lists the backup. If the helper refuses
+a deletion because the selected backup changed, record the result. Compare
+the backup's contents, modification time and inode number before and after
+the warning. Keep the confirmation check. To isolate the browser tests,
+mount tmpfs on an empty directory in the guest, give the tester account
+write access and set TMPDIR to that directory. Record both results.
 
 Each script uses a disposable home directory, fresh Firefox profiles
 and a simulated Music website on the local computer. Only a temporary
@@ -735,8 +744,8 @@ the diagnostic preview with the text passed to the clipboard and download
 controls without changing the desktop clipboard. Verify the first edit
 precedes the second artist lookup and that two artists can share a single
 release read. Check the suggested playlist name and the name sent to
-Music against the local date. Reject an addition to a
-new playlist, restart Firefox and check the saved report. The first Music
+Music against the local date. Reject an addition to a new playlist,
+restart Firefox and check the saved report. The first Music
 request after restart must be the saved edit, followed by a Like,
 two rating lookups, private listening playlist creation and a read of
 that listening playlist. Reverse the first two ratings. Return HTTP 503
