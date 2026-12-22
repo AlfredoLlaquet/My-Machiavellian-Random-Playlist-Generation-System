@@ -4,7 +4,7 @@ Created and directed by **Alfredo Llaquet-Alsina**. Implemented by **ChatGPT**.
 
 MMRPGS brings **Add Songs**, **Random Songs**, **List Artists**, **Delete Duplicates** and **Like Songs** together in one Firefox extension. Read your numbered YouTube Music playlists once. From then on, the five tools share a collection saved on your computer. You decide when to read any of those playlists again.
 
-[Download MMRPGS 5.0.0 for Firefox](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.0.0/MMRPGS-5.0.0.zip) · [SHA-256 checksum](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.0.0/MMRPGS-5.0.0.zip.sha256)
+[Download MMRPGS 5.1.0 for Firefox](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.1.0/MMRPGS-5.1.0.zip) · [SHA-256 checksum](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.1.0/MMRPGS-5.1.0.zip.sha256)
 
 ## Contents
 
@@ -46,9 +46,9 @@ The FreeBSD instructions below cover both parts of the download. Firefox loads t
 
 ### Update an existing installation
 
-1. Close the MMRPGS dashboard. Extract [MMRPGS-5.0.0.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.0.0/MMRPGS-5.0.0.zip) into its own folder. Keep the extracted folder.
-2. Under the same desktop login you use for Firefox, open a terminal in `MMRPGS-5.0.0`, the folder containing `START-HERE.txt`. Run `python3.11 native/install.py` to replace the helper. Omit `--directory` to keep your current collection folder.
-3. If you’re upgrading from 3.0.0 or 3.0.1, allow space for an extra copy of your database. The helper makes a safety copy before converting it. Versions 3.0.2, 3.0.3 and 4.0.0 already use the current database format. [Load the new extension and open the dashboard](#open-mmrpgs-each-time-you-start-firefox).
+1. Close the MMRPGS dashboard. Extract [MMRPGS-5.1.0.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.1.0/MMRPGS-5.1.0.zip) into its own folder. Keep the extracted folder.
+2. Under the same desktop login you use for Firefox, open a terminal in `MMRPGS-5.1.0`, the folder containing `START-HERE.txt`. Run `python3.11 native/install.py` to replace the helper. Omit `--directory` to keep your current collection folder.
+3. If you’re upgrading from 3.0.0 or 3.0.1, allow space for an extra copy of your database. The helper makes a safety copy before converting it. Versions 3.0.2, 3.0.3, 4.0.0 and 5.0.0 already use the current database format. [Load the new extension and open the dashboard](#open-mmrpgs-each-time-you-start-firefox).
 
 **Upgrading with an unfinished listening playlist?** Open **Random Songs**. MMRPGS keeps your original selection, including any songs Music already received. The new defaults apply when you make a new draw. You can finish a saved playlist without reading the collection again.
 
@@ -58,14 +58,14 @@ Keep using your saved collection. If **Collection** shows **Choose before resumi
 
 ### Set up the helper once
 
-1. Download [MMRPGS-5.0.0.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.0.0/MMRPGS-5.0.0.zip) and extract the whole archive. Keep the extracted `MMRPGS-5.0.0` folder somewhere convenient. Firefox will use that folder every time you load the extension.
+1. Download [MMRPGS-5.1.0.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.1.0/MMRPGS-5.1.0.zip) and extract the whole archive. Keep the extracted `MMRPGS-5.1.0` folder somewhere convenient. Firefox will use that folder every time you load the extension.
 2. On FreeBSD 15.1 you need Firefox and Python with SQLite support. If those packages are missing, run the following command as root in a terminal.
 
    ```sh
    pkg install firefox python311 py311-sqlite3
    ```
 
-3. As the person who runs Firefox, open a terminal in the extracted `MMRPGS-5.0.0` folder. You should see `START-HERE.txt` and the folders `extension` and `native`. Run the following command **without root privileges**.
+3. As the person who runs Firefox, open a terminal in the extracted `MMRPGS-5.1.0` folder. You should see `START-HERE.txt` and the folders `extension` and `native`. Run the following command **without root privileges**.
 
    ```sh
    python3.11 native/install.py
@@ -82,7 +82,7 @@ Choose a local disk with room for the database and any backups. Each backup take
 ### Open MMRPGS each time you start Firefox
 
 1. Enter `about:debugging#/runtime/this-firefox` in Firefox’s address bar. If an earlier MMRPGS version still appears under **Temporary Extensions**, click **Remove** beside that version.
-2. Choose **Load Temporary Add-on** and select `extension/manifest.json` inside `MMRPGS-5.0.0`.
+2. Choose **Load Temporary Add-on** and select `extension/manifest.json` inside `MMRPGS-5.1.0`.
 3. Open [YouTube Music](https://music.youtube.com/), sign in to the account you want to use and wait for the page to finish loading.
 4. Click the **MMRPGS** record icon in Firefox’s Extensions menu or on the toolbar. Firefox opens the dashboard in another tab and starts the helper automatically.
 
@@ -172,12 +172,15 @@ For an artist address containing `/channel/`, copy the ID after `/channel/`. An 
 
 Between scans, open **Saved artist choices** to review selections and exclusions. **Forget choices for this name** clears only that name after you confirm. **Forget all choices** clears every saved decision. Songs already added stay in Music.
 
-Once Add Songs has checked the names and channel IDs, it works through releases as it finds them. It compares songs by video ID with your saved collection and adds missing songs along the way. It can work on selected artists while other names await your decision. If a link is missing or one track is unreadable, Add Songs keeps the useful results and continues.
+As soon as Add Songs identifies a selected artist, it starts reading that artist’s releases. It compares each song’s video ID with your saved collection. If a missing song’s credit links to the artist, Add Songs can add the song before looking up the next artist. A failed lookup or a name awaiting your decision leaves the other artists free to proceed.
+
+Some credits give only a name. Add Songs saves those credits until it finishes looking up the artists. For example, if two different artists share the same name, the name alone cannot tell Add Songs which one recorded the song. Even an artist you exclude can make a name ambiguous. When artists share an album, Add Songs can find songs for the next artist on the saved copy.
 
 The progress panel explains how far the request has gone.
 
 - **Names and IDs checked** shows how many entries Add Songs has looked up. Several entries can identify one artist. A single name can also identify several people.
-- **Artists processed** counts artists whose catalogs Add Songs has finished checking. **Known releases left** can grow as more releases turn up. Several artists can share a release. Add Songs reads each distinct release once unless that read needs a retry.
+- **Artists processed** counts artists whose catalogs Add Songs has finished checking. **Known artists left** and **Known releases left** can grow as Add Songs identifies more artists and releases. Several artists can share a release. Add Songs reads each distinct release once unless that read needs a retry.
+- **Name-only credits to check** counts the credits waiting for the last artist lookup. Several credits can refer to the same song.
 - **Distinct songs found** includes songs already in your collection. **Songs added** counts confirmed additions. **Waiting to add** counts the songs still in the queue.
 - **Elapsed time** starts when you begin or resume. **Time running** excludes pauses. Speeds use the work completed during that running time. Totals and the average number of distinct songs per release include earlier sessions.
 - The panel shows the proportion of incomplete catalogs, missing links, skipped releases and unreadable tracks separately. A release that fails three times contributes one skipped release.
@@ -206,7 +209,9 @@ Each destination must have at least 500 free places when Add Songs selects it. A
 
 Choose **Create playlist** with the defaults to make a private playlist of **2,000 distinct songs, with at most three by any one artist**. A guest appearance counts. If the same artist appears on songs 1, 847 and 1,999, that artist cannot appear on song 2,000. A repeated credit on one song counts once.
 
-Use a playlist name outside the numbered collection. You can change **Songs** (1 to 5,000) and **Maximum per artist (%)** (0.01 to 100). The number beside the percentage updates as you type. At 2,000 songs, 0.15% allows three per artist and 0.10% allows two. The maximum applies to the whole playlist, including songs kept for later groups and replacements after a restart.
+Random Songs suggests `Music Taste YYYY-MM-DD` using the local date on your computer. On December 22, 2026, the suggested name is `Music Taste 2026-12-22`. You can type another name outside the numbered collection. If you leave the dashboard open overnight, the suggestion updates before you create the playlist. A name you entered or saved with an unfinished playlist stays the same.
+
+You can change **Songs** (1 to 5,000) and **Maximum per artist (%)** (0.01 to 100). The number beside the percentage updates as you type. At 2,000 songs, 0.15% allows three per artist and 0.10% allows two. The maximum applies to the whole playlist, including songs kept for later groups and replacements after a restart.
 
 Random Songs draws from your saved collection. Each video ID can appear only once. Unread playlists contribute no songs. For playlists awaiting another read, Random Songs uses the last saved copy. If the initial draw falls short, the tool tells you how many songs it found and creates no playlist. For example, 666 solo artists with four songs each can fill only 1,998 places at three per artist. You can request fewer songs, change the percentage or add more artists to the collection.
 
@@ -253,7 +258,7 @@ Under **Likes to check**, open the song in Music and inspect its rating. If you 
 
 - **An operation stopped.** Read the result at the bottom of the dashboard, then use the recovery control in that tool. For a stopped refresh, [check what remains in Collection](#when-a-playlist-fails). You can leave the dashboard open.
 - **The dashboard could not show the latest saved result.** Choose **Reload saved progress**. This reloads the local controls without repeating an edit.
-- **Firefox cannot reach the helper.** Close other dashboards for the same account. Verify that you installed the matching helper under the desktop login that runs Firefox. If needed, rerun `python3.11 native/install.py` from `MMRPGS-5.0.0`. Choose **Reconnect**.
+- **Firefox cannot reach the helper.** Close other dashboards for the same account. Verify that you installed the matching helper under the desktop login that runs Firefox. If needed, rerun `python3.11 native/install.py` from `MMRPGS-5.1.0`. Choose **Reconnect**.
 - **The Music tab closed, reloaded or switched accounts.** Close the dashboard and reopen it from the correct, signed-in Music tab.
 - **The collection appears empty.** Verify the Music account and the folder printed by the installer before refreshing. Choosing a different folder changes where the helper looks. It does not move your data.
 - **The versions differ.** [Update the helper and extension together](#update-an-existing-installation). Keep your existing database and backups.
@@ -409,7 +414,7 @@ The browser sends one complete playlist at a time to the helper. Searches return
 
 Version 3.0.1 stopped reading playlists after the third failure anywhere in the run. Even one failure could prevent the requested album work from starting. Increasing the limit would still have left a single inaccessible playlist in charge of the entire night. In 3.0.2 [the album reader](extension/albums.js) takes turns with [playlist retries](extension/collection.js). The [helper](native/albums.py) keeps the outstanding albums on disk. Up to three requests run together. If one fails, MMRPGS can save the others. A playlist recovered later can introduce new albums without restarting either job.
 
-[Add Songs](extension/imports.js) resolves names and channel IDs first because a second artist with the same name can make a text credit ambiguous. A missing artist address can affect that decision. A missing release link affects only that entry. Add Songs saves each page’s release addresses before requesting the next page. It can read up to three releases at once. One writer sends additions, beginning with the first eligible songs. It combines smaller groups to reduce requests and sends short groups regularly as the scan progresses.
+[Add Songs](extension/imports.js) starts with the first artist it can identify. The helper indexes unmatched credits on shared releases by channel ID or name. Each newly confirmed ID can qualify a song from an earlier release. After the last lookup, Add Songs checks names against all profiles, including excluded artists and artists awaiting a decision. Add Songs saves each page’s release addresses before requesting the next page. It can read up to three releases at once. One writer sends additions, beginning with the first eligible songs. It combines smaller groups to reduce requests and sends short groups regularly as the scan progresses.
 
 [The helper](native/imports.py) records the exact destination and up to 50 video IDs before each addition. Each confirmation updates the collection, available album credits and the outstanding song count in one transaction. A lost reply leaves enough information to check just the affected playlist. [The progress panel](extension/import-progress.js) keeps the full log in memory in groups of 500 lines. Updating only the last 300 lines on screen keeps the cost of each update independent of the length of the run.
 

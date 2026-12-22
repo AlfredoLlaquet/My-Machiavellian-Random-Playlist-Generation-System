@@ -739,17 +739,119 @@ test('A canceled request resumes with the additions already saved and no duplica
   assert.deepEqual(albums, ['MPRE_first','MPRE_last']);
 });
 
+test('An early linked song survives a restart. Only unique names qualify after the last lookup', async t => {
+  const ui = await fixture(t);
+  const third = 'UC' + 'C'.repeat(22);
+  const calls = [], sent = [], counters = [];
+  let stop = true;
+  ui.tally = scan => counters.push(scan);
+  ui.checkpoint = () => {
+    if (stop && sent.length) throw Object.assign(Error('Canceled'), {canceled:true});
+  };
+  ui.post = async (endpoint, body) => {
+    const id = body.browseId;
+    calls.push(id || endpoint);
+    if (id === first) return profile(id, 'Duo', ['MPRE_shared']);
+    if (id === second) return profile(id, 'Solo', ['MPRE_shared']);
+    if (id === third) return profile(id, 'Duo', []);
+    if (id === 'MPRE_shared') return album([
+      track(1, first, 'Duo'), track(2, null, 'Duo'), track(3, second, 'Solo'),
+      track(4, null, 'Solo'), track(1, null, 'Solo'), track(5, 'UCother', 'Solo')
+    ], first, 'Various Artists');
+    if (endpoint === 'playlist/create') return {playlistId:'PLone'};
+    if (endpoint === 'browse/edit_playlist') {
+      sent.push(body.actions.map(a => a.addedVideoId));
+      return added(body.actions);
+    }
+    throw Error('Unexpected request.');
+  };
+  await assert.rejects(addMissingSongs(ui, [first, second, third].join(',')), /Canceled/);
+  assert.deepEqual(calls, [first, 'MPRE_shared', 'playlist/create', 'browse/edit_playlist']);
+  assert.deepEqual(sent, [[video(1)]]);
+  stop = false;
+  await ui.restart();
+  const {scan} = await ui.db('imports.status');
+  assert.deepEqual([scan.resolved, scan.requested, scan.added, scan.deferredNames], [1, 3, 1, 3]);
+  const last = await addMissingSongs(ui);
+  assert.deepEqual(calls.slice(4), [second, 'browse/edit_playlist', third, 'browse/edit_playlist']);
+  assert.deepEqual(sent, [[video(1)], [video(3)], [video(4)]]);
+  assert.deepEqual([last.found, last.added, last.remaining, last.releasesRead], [3, 3, 0, 1]);
+  assert.equal(last.deferredNames, 0);
+  assert.ok(counters.some(c => c.added === 2 && c.resolved === 2 && c.deferredNames === 3));
+});
+
+test('A later alias qualifies a song on a saved album before the final artist lookup', async t => {
+  const ui = await fixture(t);
+  const third = 'UC' + 'C'.repeat(22);
+  const calls = [], sent = [];
+  ui.post = async (endpoint, body) => {
+    const id = body.browseId;
+    calls.push(id || endpoint);
+    if (id === first) return profile(id, 'Band', ['MPRE_shared']);
+    if (id === second) return profile(id, 'Band', ['MPRE_shared'], first);
+    if (id === third) return profile(id, 'Other', []);
+    if (id === 'MPRE_shared') return album([track(1, second, 'Band')], second, 'Band');
+    if (endpoint === 'playlist/create') return {playlistId:'PLone'};
+    if (endpoint === 'browse/edit_playlist') {
+      sent.push(...body.actions.map(a => a.addedVideoId));
+      return added(body.actions);
+    }
+    throw Error('Unexpected request.');
+  };
+  const last = await addMissingSongs(ui, [first, second, third].join(','));
+  assert.deepEqual(calls, [first, 'MPRE_shared', second, 'playlist/create', 'browse/edit_playlist', third]);
+  assert.deepEqual(sent, [video(1)]);
+  assert.deepEqual([last.matched, last.artistsRead, last.releasesRead], [2, 2, 1]);
+});
+
+test('A lookup failure and a namesake awaiting a decision cannot block linked songs', async t => {
+  const ui = await fixture(t);
+  const third = 'UC' + 'C'.repeat(22);
+  const attempts = [], sent = [];
+  ui.post = async (endpoint, body) => {
+    const id = body.browseId;
+    if (endpoint === 'search') {
+      attempts.push(sent.slice());
+      if (attempts.length === 1) throw Object.assign(Error('Temporary failure'), {httpStatus:503});
+      return {contents:{musicShelfRenderer:{contents:[card('Band', second), card('Band', third)]}}};
+    }
+    if (id === first) return profile(id, 'Band', ['MPRE_shared']);
+    if (id === second || id === third) return profile(id, 'Band', ['MPRE_shared']);
+    if (id === 'MPRE_shared') return album([
+      track(1, first, 'Band'), track(2, null, 'Band'), track(3, second, 'Band'), track(4, third, 'Band')
+    ], first, 'Various Artists');
+    if (endpoint === 'playlist/create') return {playlistId:'PLone'};
+    if (endpoint === 'browse/edit_playlist') {
+      sent.push(...body.actions.map(a => a.addedVideoId));
+      return added(body.actions);
+    }
+    throw Error('Unexpected request.');
+  };
+  assert.equal(await addMissingSongs(ui, 'Band, ' + first), null);
+  assert.deepEqual(attempts, [[], [video(1)]]);
+  const {scan} = await ui.db('imports.status');
+  assert.deepEqual([scan.undecided, scan.added, scan.recovered], [2, 1, 1]);
+  await ui.db('imports.choose', {job:scan.id, decisions:[
+    {index:0, id:second, use:true}, {index:0, id:third, use:false}
+  ]});
+  await ui.restart();
+  const last = await addMissingSongs(ui);
+  assert.equal(last.releasesRead, 1);
+  assert.deepEqual(sent, [video(1), video(3)]);
+});
+
 test('A request for 340 artists keeps all useful catalogs when 292 have missing links', async t => {
   const ui = await fixture(t);
   const channel = n => 'UC' + String(n).padStart(22, '0');
   const channels = Array.from({length:340}, (_, i) => channel(i));
   const edits = [], warnings = [], operations = [];
-  let playlists = 0, releaseReads = 0;
+  let playlists = 0, releaseReads = 0, lookups = 0, firstEdit;
   ui.warn = text => warnings.push(text);
   ui.report = text => operations.push(text);
   ui.post = async (endpoint, body) => {
     const id = body.browseId;
     if (id?.startsWith('UC')) {
+      lookups++;
       const n = Number(id.slice(2));
       const ids = ['MPRE_' + n];
       if (n < 292) ids.push('');
@@ -764,12 +866,15 @@ test('A request for 340 artists keeps all useful catalogs when 292 have missing 
     }
     if (endpoint === 'playlist/create') return {playlistId:'PL' + (++playlists)};
     if (endpoint === 'browse/edit_playlist') {
+      firstEdit ??= lookups;
       edits.push(...body.actions.map(a => a.addedVideoId));
       return added(body.actions);
     }
     throw Error('Unexpected request.');
   };
   const last = await addMissingSongs(ui, channels.join('\n'));
+  assert.equal(firstEdit, 1);
+  assert.equal(lookups, 340);
   assert.equal(last.artistsRead, 340);
   assert.equal(last.missingLinks, 292);
   assert.equal(last.linksChecked, 636);

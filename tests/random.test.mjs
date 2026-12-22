@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  drawSongs, createListeningPlaylist, createSavedPlaylist, checkListeningPlaylist, finishListeningPlaylist
+  drawSongs, createListeningPlaylist, createSavedPlaylist, checkListeningPlaylist, finishListeningPlaylist,
+  defaultPlaylistName
 } from '../extension/actions.js';
 import { nativeFixture } from './native-fixture.mjs';
+
+test('Random Songs uses the local calendar date, with two digits for the month and day', () => {
+  assert.equal(defaultPlaylistName(new Date(2027, 0, 3, 0, 1)), 'Music Taste 2027-01-03');
+  assert.equal(defaultPlaylistName(new Date(2028, 1, 29, 23, 59)), 'Music Taste 2028-02-29');
+  assert.equal(defaultPlaylistName(new Date(2026, 11, 31, 23, 59)), 'Music Taste 2026-12-31');
+});
 
 const source = { id: 'PLone', title: "Alfredo's __I__" };
 const other = { id: 'PLtwo', title: "Alfredo's __II__" };

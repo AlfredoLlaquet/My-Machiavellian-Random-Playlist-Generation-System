@@ -793,9 +793,25 @@ function controls(ui, tool) {
   };
 }
 
+export function defaultPlaylistName(date = new Date()) {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return 'Music Taste ' + date.getFullYear() + '-' + month + '-' + day;
+}
+
 function mountRandom(ui) {
   const { e, card, row, note, link, run, monitored, field, input } = controls(ui, 'random');
-  const title = input('text', 'Music Taste I', { maxlength: 150 });
+  const title = input('text', defaultPlaylistName(), { maxlength: 150 });
+  // The dashboard can stay open overnight. Only an untouched suggestion follows the date.
+  let edited = false;
+  title.oninput = () => { edited = true; };
+  function updateName() {
+    if (!edited && title.value === title.defaultValue) {
+      const today = defaultPlaylistName();
+      if (title.value !== today) title.value = title.defaultValue = today;
+    }
+  }
+  title.onfocus = updateName;
   const count = input('number', 2000, { min: 1, max: 5000 });
   const percent = input('number', 0.15, { min: '0.01', max: 100, step: '0.01' });
   const check = input('checkbox', 'yes');
@@ -831,6 +847,7 @@ function mountRandom(ui) {
       ' Skipped ' + number(s.disliked) + (s.disliked === 1 ? ' disliked song.' : ' disliked songs.') : ''));
   }
   const create = monitored('Create playlist', async () => {
+    updateName();
     showResult(await createListeningPlaylist(ui, {
       title: title.value, count: count.valueAsNumber, percent: percent.valueAsNumber, checkPlayback: check.checked
     }));
@@ -846,6 +863,7 @@ function mountRandom(ui) {
   ui.section('random').append(form, pending, results);
   ui.onRefresh(async () => {
     if (ui.active() !== 'random') return;
+    updateName();
     const status = await action(ui, 'sampleStatus');
     const { job, unread, older, hidden, incomplete, review, eligible } = status;
     form.hidden = create.hidden = Boolean(job);

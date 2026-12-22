@@ -176,6 +176,7 @@ class Database:
                 with self._transaction():
                     self._upgrade()
             self._validate(self.db)
+            imports.index_artist_lookups(self)
         except BaseException:
             self.close()
             raise
@@ -945,6 +946,7 @@ class Database:
                     with self._transaction():
                         if version == 1:
                             self._upgrade()
+                        self.modules["imports"].index_artist_lookups(self)
                         if schema(current) != schema(restored):
                             raise ValueError("This backup was made with an incompatible database format.")
                         self._protect_edits(current)

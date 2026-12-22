@@ -222,6 +222,15 @@ async function run() {
   await confirmOnce("Read missing album credits", ["totals in List Artists"]);
   await until(() => idle() && message().includes("Saved credits"), "the explicitly requested album");
   await visit("Random Songs", "Create playlist");
+  const playlistName = get("#random input[type=text]");
+  const suggested = playlistName.value;
+  playlistName.defaultValue = playlistName.value = "Music Taste 2001-01-01";
+  playlistName.dispatchEvent(new Event("focus"));
+  check(playlistName.value === suggested, "An untouched name kept yesterday's date");
+  playlistName.value = "Music for the overnight train";
+  playlistName.dispatchEvent(new Event("input"));
+  playlistName.dispatchEvent(new Event("focus"));
+  check(playlistName.value === "Music for the overnight train", "Random Songs replaced a custom name");
   await post("stale");
   button("Collection").click();
   await until(() => button("Reload saved progress"), "an interrupted dashboard update");

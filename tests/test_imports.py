@@ -222,6 +222,46 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(last["remaining"], 1)
         self.assertEqual(self.call("issues", job=job)[0]["skipped"], 1)
 
+    def test_a_500_lookup_can_resume_and_add_before_the_next_lookup(self):
+        self.db.close()
+        root = Path(__file__).resolve().parents[1]
+        with zipfile.ZipFile(root / 'installers/MMRPGS-5.0.0.zip') as archive:
+            archive.extractall(self.temp.name)
+        # Stop the previous helper between two lookups, before it read any releases.
+        script = """
+import sys
+from database import Database
+db = Database(sys.argv[1], 'first')
+channel = sys.argv[2]
+db.create_playlist(dict(id='PL1', title="Alfredo's __I__", owned=True, number=1))
+inputs = [dict(kind='channelId', value=channel), dict(kind='name', value='Another artist')]
+job = db.call('imports.start', dict(inputs=inputs))['id']
+profile = dict(id=channel, input=channel, use=True, aliases=[channel], routes=[channel], name='The Trio')
+db.call('imports.stage', dict(job=job, stage='input', item=0, profiles=[profile]))
+db.close()
+"""
+        subprocess.run([sys.executable, "-c", script, self.temp.name, CHANNEL],
+                       cwd=Path(self.temp.name) / "MMRPGS-5.0.0/native", check=True)
+        self.reopen()
+        scan = self.call("status")["scan"]
+        job = scan["id"]
+        self.assertEqual((scan["resolved"], scan["requested"]), (1, 2))
+        groups = [dict(id=CHANNEL, aliases=[CHANNEL], routes=[CHANNEL], creditNames=["the trio"])]
+        self.assertEqual(self.call("artists", job=job, groups=groups), [CHANNEL])
+        self.call("stream", job=job)
+        self.call("stage", job=job, stage="artist", item=CHANNEL, albums=["MPRE_one"])
+        rows = [song(1), dict(song(2), owner={"name": "The Trio"})]
+        self.call("stage", job=job, stage="release", item="MPRE_one", rows=rows, albums=[])
+        pending = self.call("prepare", job=job)
+        self.assertEqual(pending["ids"], [song(1)["id"]])
+        self.reopen()
+        with self.assertRaisesRegex(ValueError, "unconfirmed edit"):
+            self.call("stream", job=job)
+        self.call("confirm", job=job, token=pending["token"])
+        self.call("stage", job=job, stage="input", item=1, profiles=[])
+        self.assertEqual(self.call("artists", job=job, groups=groups), [])
+        self.assertEqual(self.call("prepare", job=job)["ids"], [song(2)["id"]])
+
     def test_resume_the_actual_303_helper_draft_without_a_second_read_or_edit(self):
         self.db.close()
         root = Path(__file__).resolve().parents[1]

@@ -52,7 +52,7 @@ export async function nativeFixture(t, {initialize = true} = {}) {
     ui.db = (op, data = {}) => new Promise((resolve, reject) => {
       const id = next++;
       pending.set(id, {resolve, reject});
-      const body = Buffer.from(JSON.stringify({id, account: 'fixture', version: '5.0.0', op, data}));
+      const body = Buffer.from(JSON.stringify({id, account: 'fixture', version: '5.1.0', op, data}));
       child.stdin.write(Buffer.concat([Buffer.from(new Uint32Array([body.length]).buffer), body]));
     });
   }

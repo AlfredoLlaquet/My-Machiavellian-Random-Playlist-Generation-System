@@ -89,8 +89,12 @@ after you confirm the filename. The current collection stays in place.
 
 Add Songs
 
-Choose Add missing songs once. The tool adds songs as it reads releases.
-It keeps the usable entries when a link or track is missing. The progress
+Choose Add missing songs once. As soon as Add Songs identifies a selected
+artist, it reads that artist's releases and can add songs credited to
+that channel. It checks credits that give only a name after looking up
+all the artists. Two different artists can share a name.
+
+Add Songs keeps usable entries when a link or track is missing. The progress
 panel shows how many songs Music has confirmed. Copy entire log includes
 the whole current run, including artist and playlist names.
 
@@ -101,6 +105,10 @@ choose Resume additions. If Music may have accepted an edit, check that
 edit in Add Songs before continuing.
 
 Making a random playlist
+
+Random Songs suggests Music Taste YYYY-MM-DD using your computer's local
+date. You can change the name before creating the playlist. A playlist
+you resume keeps its saved name.
 
 Choose Create playlist to request 2,000 distinct songs in a private
 playlist. At 0.15%, each artist can appear on at most three songs,

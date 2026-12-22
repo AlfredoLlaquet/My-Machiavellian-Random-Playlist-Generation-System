@@ -5,7 +5,7 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-MMRPGS 5.0.0 combines the five Music tools in one Firefox extension.
+MMRPGS 5.1.0 combines the five Music tools in one Firefox extension.
 A local Python 3.11 or newer helper keeps separate SQLite databases
 per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
@@ -298,12 +298,18 @@ The diagnostic report may use fixed labels and numeric counts only.
   Reuse songs on a shared release when a later choice adds an artist.
   Save skipped items separately from reads that still need another try.
 
-  A single command handles reading and adding. Resolve identities before
-  committing edits so that text credits are unambiguous. Save the release
-  IDs on each catalog page before fetching its continuation. Read the
-  first release and begin adding eligible songs immediately. Group up to
-  three further reads between writes. Share one writer and save additions
-  in groups of up to 50. Also send short groups after 12 release reads,
+  A single command handles reading and adding. Start reading each selected
+  artist as soon as the lookup succeeds. A confirmed channel ID can qualify
+  a song before the next lookup. Save unmatched credits on shared releases
+  for later artists. Count name-only credits separately until the last
+  lookup. Then check names against every profile, including excluded and
+  undecided namesakes. On restart, process saved profiles before looking
+  up another artist. A failed lookup must leave other artists free to run.
+
+  Save the release IDs on each catalog page before fetching its continuation.
+  Read the first release and begin adding eligible songs immediately.
+  Group up to three further reads between writes. Share one writer.
+  Save up to 50 songs at a time. Send short groups after 12 release reads,
   after ten seconds at the next opportunity or when an artist finishes.
   Keep a 3.x draft. Compare saved songs locally and begin sending them
   before revisiting unfinished catalogs. Retain every confirmed addition
@@ -338,7 +344,11 @@ The diagnostic report may use fixed labels and numeric counts only.
   the number, permission and capacity through “Read and use this playlist.”
   Require confirmation for “No playlist was created.”
 
-  Random Songs. Draw distinct eligible videos locally. Require an
+  Random Songs. Suggest Music Taste YYYY-MM-DD using the local date on
+  the computer running Firefox. Update an untouched suggestion before
+  creation if the day changes. Keep custom names and saved requests.
+
+  Draw distinct eligible videos locally. Require an
   available copy, an identifiable artist and no disliked copy. Count
   each distinct collaborator once. Default to 2,000 songs, 0.15 percent
   per artist and playback off. Show the effective maximum as the user
@@ -655,7 +665,7 @@ For a new version, set matching versions in extension/manifest.json and
 native/host.py. Check the fallback version in extension/connection.js,
 the tests, scripts/package.py, README.md, mmrpgs.txt and BETTER_AGENTS.md.
 Update the packaged instructions, links and module lists. Keep previous
-release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3 and 4.0.0
+release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3, 4.0.0 and 5.0.0
 archives in installers for upgrade tests. Never include a profile,
 private database, credentials or test data in the archive.
 
@@ -699,7 +709,7 @@ and contents of each member. Test the distribution itself every time.
 For changes to the extension, helper or package, run these browser checks
 from the project directory on FreeBSD. Repeat them with the candidate ZIP.
 Extract the entire archive and copy all three scripts into a tests folder
-inside the extracted MMRPGS-5.0.0 folder. Run the same commands from that
+inside the extracted MMRPGS-5.1.0 folder. Run the same commands from that
 folder. Use the extension and helper supplied by the ZIP without rebuilding
 or copying any other program files into the extracted folder.
 
@@ -722,7 +732,10 @@ and the named control to become available before each action.
 
 The first script checks a missing list after 424 playlist IDs. Compare
 the diagnostic preview with the text passed to the clipboard and download
-controls without changing the desktop clipboard. Reject an addition to a
+controls without changing the desktop clipboard. Verify the first edit
+precedes the second artist lookup and that two artists can share a single
+release read. Check the suggested playlist name and the name sent to
+Music against the local date. Reject an addition to a
 new playlist, restart Firefox and check the saved report. The first Music
 request after restart must be the saved edit, followed by a Like,
 two rating lookups, private listening playlist creation and a read of
@@ -750,7 +763,7 @@ and an interrupted write. Confirm that completed reads and additions
 survive reopening. Check the visible log, clipboard, counters, backup
 selection and deletion with the simulated website.
 
-Verify upgrades from the 3.0.1, 3.0.2, 3.0.3 and 4.0.0 downloads.
+Verify upgrades from the 3.0.1, 3.0.2, 3.0.3, 4.0.0 and 5.0.0 downloads.
 For each version, use a disposable home with a custom collection folder.
 Save a backup with unfinished work. Follow the README update procedure.
 Check version mismatches, a second account, the album choice or its

@@ -24,6 +24,7 @@ VIDEO = "v1234567890"
 ADDED = "v1234567891"
 OTHER = "v1234567892"
 ARTIST = "UC" + "A" * 22
+NEXT_ARTIST = "UC" + "B" * 22
 
 
 def track(video, name):
@@ -92,10 +93,10 @@ class Music(http.server.BaseHTTPRequestHandler):
             videos = self.server.draw if identifier == "PLdraw" else [VIDEO, OTHER]
             data = {"contents": {"musicPlaylistShelfRenderer": {
                     "playlistId": identifier, "contents": [track(v, "Test song") for v in videos]}}}
-        elif request == ARTIST:
+        elif request in (ARTIST, NEXT_ARTIST):
             data = {"header": {"musicImmersiveHeaderRenderer": {
                 "title": {"simpleText": "Test artist"},
-                "subscriptionButton": {"subscribeButtonRenderer": {"channelId": ARTIST}}}},
+                "subscriptionButton": {"subscribeButtonRenderer": {"channelId": request}}}},
                 "contents": {"musicCarouselShelfRenderer": {
                     "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"simpleText": "Albums"}}},
                     "contents": [{"musicTwoRowItemRenderer": {"title": {"simpleText": "Release"},
@@ -134,6 +135,7 @@ class Music(http.server.BaseHTTPRequestHandler):
                 return
         elif endpoint == "playlist/create":
             assert body["privacyStatus"] == "PRIVATE" and len(body["videoIds"]) == 2
+            assert body["title"] == time.strftime("Music Taste %Y-%m-%d")
             assert set(body["videoIds"]) == {self.server.liked, self.server.replacement}
             self.server.draw = body["videoIds"]
             data = {"playlistId": "PLdraw"}
@@ -315,7 +317,7 @@ def make_test_extension(home, site, first, scenario=None):
           } else checkReport("Tool: Add Songs", "HTTP 403", "Result: Failed");
           await visit("imports", FIRST_RUN ? "Add missing songs" : "Resume additions");
           if (FIRST_RUN) {
-            get("#import-artists").value = "TEST_ARTIST";
+            get("#import-artists").value = "TEST_ARTIST, NEXT_ARTIST";
             button("Add missing songs").click();
             await until(() => get("#message").textContent.includes("403") && button("Resume additions"), true);
             if (!get("#message").textContent.includes("Resume additions") ||
@@ -363,6 +365,11 @@ def make_test_extension(home, site, first, scenario=None):
             button("Start liking songs").click();
             await until(() => get("#message").textContent.includes("1 song liked"));
             await visit("random", "Create playlist");
+            const today = new Date();
+            const expectedName = "Music Taste " + today.getFullYear() + "-" +
+              String(today.getMonth() + 1).padStart(2, "0") + "-" + String(today.getDate()).padStart(2, "0");
+            if (get("#random input[type=text]").value !== expectedName)
+              throw Error("Random Songs did not suggest today's local date.");
             const [size, percent] = document.querySelectorAll("#random input[type=number]");
             const hint = () => get("#random output").textContent;
             if (size.valueAsNumber !== 2000 || percent.valueAsNumber !== 0.15 ||
@@ -387,7 +394,8 @@ def make_test_extension(home, site, first, scenario=None):
         }
         const report = body => fetch("TEST_SITE/result", {method:"POST", body});
         run().then(() => report("success"), error => report(String(error)));
-        """).replace("FIRST_RUN", json.dumps(first)).replace("TEST_SITE", site).replace("TEST_ARTIST", ARTIST))
+        """).replace("FIRST_RUN", json.dumps(first)).replace("TEST_SITE", site)
+        .replace("TEST_ARTIST", ARTIST).replace("NEXT_ARTIST", NEXT_ARTIST))
     return archive
 
 
@@ -428,7 +436,7 @@ def check_browser(home, site, archive, server, first, *, verify_requests=None, t
             raise RuntimeError(result)
         print("Connected through Firefox.", flush=True)
         expected = ["FEmusic_liked_playlists", "library continuation", "VLPLsource", ARTIST, "MPRE_one",
-                    "playlist/create", "browse/edit_playlist"]
+                    "playlist/create", "browse/edit_playlist", NEXT_ARTIST]
         if not first:
             expected += ["browse/edit_playlist", "like/like", "music/get_queue", "music/get_queue",
                          "playlist/create", "VLPLdraw"]

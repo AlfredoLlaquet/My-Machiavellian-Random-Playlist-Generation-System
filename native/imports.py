@@ -56,6 +56,13 @@ def migrate(db):
     db.db.execute("CREATE INDEX IF NOT EXISTS import_routes_by_artist ON import_routes(job,artist)")
 
 
+def index_artist_lookups(db):
+    # Earlier collections and backups already have these tables. Give them
+    # the same indexes as a new collection before comparing the two schemas.
+    db.db.execute("CREATE INDEX IF NOT EXISTS import_candidates_by_credit ON import_candidates(job,credit)")
+    db.db.execute("CREATE INDEX IF NOT EXISTS import_artists_left ON import_artists(job,channel) WHERE finished=0")
+
+
 def require(valid, message="The saved Add Songs operation no longer matches this request."):
     if not valid:
         raise ValueError(message)
@@ -164,8 +171,11 @@ def queue_albums(db, scan, albums):
 
 
 def select_artists(db, scan, data):
-    """A later choice can add another route for an artist we have already read."""
+    """Update just the affected groups during discovery, then reconcile the full selection."""
     job = scan["id"]
+    complete = scan["resolved"] == scan["requested"]
+    extend = data.get("extend") is True
+    require(not extend or not complete)
     groups = data.get("groups")
     if groups is None:
         groups = [dict(id=channel, routes=[channel], aliases=[channel]) for channel in data["channels"]]
@@ -177,58 +187,72 @@ def select_artists(db, scan, data):
             require(channel in group["aliases"] and channel not in routes)
             routes[identifier(channel, r"UC[A-Za-z0-9_-]+")] = artist
         credits.update("id:" + identifier(alias, r"UC[A-Za-z0-9_-]+") for alias in group["aliases"])
-        credits.update("name:" + name for name in group.get("creditNames", []))
+        # A later profile might have the same name. Only channel IDs can
+        # qualify a song while there are still artists to look up.
+        if complete:
+            credits.update("name:" + name for name in group.get("creditNames", []))
     require(len(set(routes.values())) == len(groups))
-    existing = dict(db.db.execute("SELECT channel,finished FROM import_artists WHERE job=?", (job,)))
-    require(existing.keys() <= routes.keys(), "The artist selection no longer includes a saved catalog.")
-    # In 3.0.1 one completed artist row represented every route for that group.
-    legacy = bool(existing) and not db.db.execute(
-        "SELECT 1 FROM import_routes WHERE job=? LIMIT 1", (job,)).fetchone()
+    existing, legacy = {}, False
+    if not extend:
+        existing = dict(db.db.execute("SELECT channel,finished FROM import_artists WHERE job=?", (job,)))
+        require(existing.keys() <= routes.keys(), "The artist selection no longer includes a saved catalog.")
+        # In 3.0.1 one completed artist row represented every route for that group.
+        legacy = existing and not db.db.execute(
+            "SELECT 1 FROM import_routes WHERE job=? LIMIT 1", (job,)).fetchone()
     db.db.executemany("INSERT OR IGNORE INTO import_artists(job,channel,finished) VALUES(?,?,?)",
                       ((job, route, existing.get(artist, 0) if legacy else 0) for route, artist in routes.items()))
     db.db.executemany("INSERT OR REPLACE INTO import_routes VALUES(?,?,?)",
                       ((job, route, artist) for route, artist in routes.items()))
-    scan["matched"] = len(groups)
     count_artists(db, scan)
+    if complete:
+        scan["deferredNames"] = 0
+    if extend or scan.get("streaming"):
+        # A confirmed selection can only grow. Look up newly eligible credits
+        # on shared releases without walking the entire catalog for each artist.
+        new = [credit for credit in sorted(credits) if db.db.execute(
+            "INSERT OR IGNORE INTO import_credits VALUES(?,?)", (job, credit)).rowcount]
+        if new:
+            after = db.db.execute("SELECT coalesce(MAX(serial),0) FROM import_tracks").fetchone()[0]
+            found = db.db.executemany("""
+                INSERT OR IGNORE INTO import_tracks(job,video,track)
+                SELECT job,video,track FROM import_candidates WHERE job=? AND credit=? ORDER BY serial
+                """, ((job, credit) for credit in new)).rowcount
+            scan["found"] += found
+            if found and scan.get("streaming"):
+                scan["remaining"] += found
+                compare_saved_tracks(db, scan, after)
+        return
     previous = {row[0] for row in db.db.execute("SELECT credit FROM import_credits WHERE job=?", (job,))}
     if previous != credits:
         db.db.execute("DELETE FROM import_credits WHERE job=?", (job,))
         db.db.executemany("INSERT INTO import_credits VALUES(?,?)", ((job, key) for key in credits))
-        # A newly identified namesake can disqualify an earlier text-only
-        # credit. Reconsider the draft alone, including tracks on shared albums.
+        # An older draft can contain tentative name matches. Reconsider them
+        # only when the scan has never sent an edit.
         if db.db.execute("SELECT 1 FROM import_candidates WHERE job=? LIMIT 1", (job,)).fetchone():
-            # Once additions start, every identity is known. A later
-            # Include decision can qualify more songs without undoing edits.
-            if not scan.get("streaming"):
-                db.db.execute("DELETE FROM import_tracks WHERE job=?", (job,))
-                scan["found"] = 0
-            new = db.db.execute("""
+            db.db.execute("DELETE FROM import_tracks WHERE job=?", (job,))
+            scan["found"] = db.db.execute("""
                 INSERT OR IGNORE INTO import_tracks(job,video,track)
                 SELECT job,video,track FROM import_candidates JOIN import_credits USING(job,credit)
                 WHERE job=? ORDER BY serial""", (job,)).rowcount
-            scan["found"] += new
-            if scan.get("streaming"):
-                scan["remaining"] += new
-                compare_saved_tracks(db, scan)
 
 
 def count_artists(db, scan):
     # All routes of one artist have to finish before the artist is counted.
-    complete, partial = db.db.execute("""
-        SELECT COUNT(*), coalesce(SUM(worst=2),0) FROM (
-            SELECT MAX(finished) AS worst FROM import_routes JOIN import_artists USING(job,channel)
-            WHERE job=? GROUP BY artist HAVING MIN(finished)>0
+    matched, complete, partial = db.db.execute("""
+        SELECT COUNT(*), coalesce(SUM(ready),0), coalesce(SUM(ready AND worst=2),0) FROM (
+            SELECT MIN(finished)>0 AS ready, MAX(finished) AS worst
+            FROM import_routes JOIN import_artists USING(job,channel) WHERE job=? GROUP BY artist
         )""", (scan["id"],)).fetchone()
-    scan.update(artistsRead=complete - partial, artistsPartial=partial)
+    scan.update(matched=matched, artistsRead=complete - partial, artistsPartial=partial)
 
 
-def compare_saved_tracks(db, scan):
+def compare_saved_tracks(db, scan, after=0):
     # Also handles large 3.x drafts. Keep the comparison in SQLite so Firefox
     # never has to receive a list of all the video IDs.
     existing = db.db.execute("""
-        UPDATE import_tracks SET state='existing' WHERE job=? AND state='missing'
+        UPDATE import_tracks SET state='existing' WHERE job=? AND state='missing' AND serial>?
         AND EXISTS(SELECT 1 FROM songs WHERE songs.id=import_tracks.video)
-    """, (scan["id"],)).rowcount
+    """, (scan["id"], after)).rowcount
     scan["existing"] += existing
     scan["remaining"] -= existing
 
@@ -256,10 +280,14 @@ def save_candidates(db, scan, album, rows):
         # The destination supplies its own entry ID after the addition.
         track = encode({key: row[key] for key in ("id", "title", "artists", "owner", "album", "duration",
                                                   "available", "rating") if key in row})
-        if not scan.get("streaming") or scan["undecided"]:
+        matches = db.db.execute("SELECT 1 FROM import_credits WHERE job=? AND credit=?", (job, key)).fetchone()
+        looking_up = scan["resolved"] < scan["requested"]
+        if not scan.get("streaming") or (not matches and (looking_up or scan["undecided"])):
             db.db.execute("INSERT INTO import_candidates(job,album,video,credit,track) VALUES(?,?,?,?,?)",
                           (job, album, video, key, track))
-        if not db.db.execute("SELECT 1 FROM import_credits WHERE job=? AND credit=?", (job, key)).fetchone():
+            if looking_up and key.startswith("name:"):
+                scan["deferredNames"] = scan.get("deferredNames", 0) + 1
+        if not matches:
             continue
         existing = scan.get("streaming") and db.contains(video)
         saved = db.db.execute("INSERT OR IGNORE INTO import_tracks(job,video,track,state) VALUES(?,?,?,?)",
@@ -349,7 +377,7 @@ def finish_scan(db, scan, last):
             and scan["matched"] is not None
             and not db.db.execute("SELECT 1 FROM import_artists WHERE job=? AND finished=0", (job,)).fetchone()
             and not db.db.execute("SELECT 1 FROM import_releases WHERE job=? AND finished=0", (job,)).fetchone(),
-            "Finish reading the requested artists and releases before adding songs.")
+            "Finish reading the requested artists and releases before completing the scan.")
     require(not db.db.execute("SELECT 1 FROM import_issues WHERE job=? AND skipped=0", (job,)).fetchone(),
             "Retry the failed reads or choose to skip them before finishing this scan.")
     if db.get("imports.pending"):
@@ -568,7 +596,7 @@ def handle(db, op, data):
         require(not scan.get("finishedReading") or op == "finish",
                 "The artist scan has already finished. Check the previous edit before using these songs.")
         if op == "stream":
-            require(scan["matched"] is not None and scan["resolved"] == scan["requested"])
+            require(scan["matched"] is not None)
             require(not pending or pending["job"] != job, "Check the unconfirmed edit before resuming.")
             begin_additions(db, scan)
         if op == "discover":

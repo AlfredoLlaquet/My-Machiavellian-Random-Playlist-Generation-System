@@ -59,15 +59,28 @@ function catalogReader(ui, choices) {
   return reader;
 }
 
-function selectedArtists(core, profiles) {
-  // An excluded or undecided namesake still makes a text-only credit ambiguous.
-  const index = core.indexArtistProfiles(profiles);
-  const ambiguous = core.ambiguousCreditNames(index);
-  const chosen = new Set(profiles.filter(p => p.use).map(p => index.get(p.id)));
-  return [...chosen].map(p => ({
-    ...p, creditNames: p.names.map(n => n.normalize('NFC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en'))
-      .filter(n => !ambiguous.has(n))
-  }));
+function artistSelection(core) {
+  const known = new Map();
+  return (profiles, extend, complete) => {
+    // A later profile can join two groups, including a previously unselected
+    // route. Revisit only the groups it touches until the last lookup.
+    if (extend) {
+      const prior = new Set(profiles.flatMap(p => p.aliases.map(id => known.get(id))).filter(Boolean));
+      profiles = [...prior, ...profiles];
+    } else known.clear();
+    const index = core.indexArtistProfiles(profiles);
+    const chosen = new Set(profiles.filter(p => p.use).map(p => index.get(p.id)));
+    for (const [id, group] of index) {
+      group.use = chosen.has(group);
+      known.set(id, group);
+    }
+    // Even an excluded or undecided namesake makes a name alone ambiguous.
+    const ambiguous = complete ? core.ambiguousCreditNames(index) : null;
+    return [...chosen].map(p => ({
+      ...p, creditNames: complete ? p.names.map(n => n.normalize('NFC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en'))
+        .filter(n => !ambiguous.has(n)) : []
+    }));
+  };
 }
 
 async function readRelease(reader, id) {
@@ -179,8 +192,10 @@ export async function scanArtists(ui, request, replace, writer) {
       if (!issue.skipped) priorAttempts.set(issue.stage + ':' + issue.item, Math.min(2, issue.failures || 0));
     }
   }
-  let releaseCursor = 0, canWrite = false, sinceBatch = 0, lastFlush;
-  let artistName = '', notedOmissions = false;
+  const select = artistSelection(core);
+  const byRoute = new Map();
+  let releaseCursor = 0, canWrite = false, sinceBatch = 0, lastFlush, pass = 0;
+  let artistName = '', notedOmissions = false, notedNames = false;
   async function flush(force = false) {
     if (!canWrite || !scan.remaining || writer.blocked) return;
     if (!force && lastFlush !== undefined && scan.remaining < 50 && sinceBatch < 12 && now() - lastFlush < 10000) return;
@@ -219,7 +234,7 @@ export async function scanArtists(ui, request, replace, writer) {
   async function stage(stage, item, label, load, {partialAlbums, directChannel} = {}) {
     const key = stage + ':' + item;
     const previous = failures.get(key);
-    if (previous && !previous.due) return;
+    if (previous && (!previous.due || previous.pass === pass)) return;
     await ui.checkpoint();
     if (previous || priorAttempts.has(key)) ui.report('Retrying ' + label + '.');
     let result;
@@ -242,7 +257,7 @@ export async function scanArtists(ui, request, replace, writer) {
         const partialCatalog = writer && stage === 'artist' && reason === 'unreadable';
         const retry = !partialCatalog && attempt < 3 && !['protected', 'unavailable'].includes(reason);
         const due = retry ? now() + (attempt === 1 ? 1000 : 3000) + Math.floor(Math.random() * 250) : 0;
-        failures.set(key, {attempt, due});
+        failures.set(key, {attempt, due, pass});
         result = {error: label + ' — ' + explanations[reason], due, reason, httpStatus: status};
         if (partialAlbums) result.albums = [...partialAlbums];
         if (writer && !retry) {
@@ -271,6 +286,10 @@ export async function scanArtists(ui, request, replace, writer) {
         ' of ' + format(scan.matched) + (scan.matched === 1 ? ' artist processed.' : ' artists processed.'));
     }
     if (stage === 'release' && !result.error) {
+      if (scan.deferredNames && !notedNames) {
+        notedNames = true;
+        ui.report('Some credits list only a name. Add Songs will check those credits after the last artist lookup.');
+      }
       const title = result.title && result.title !== item ? result.title + ' (' + item + ')' : item;
       const outcome = result.warning ? (result.rows.length ? 'Kept partial results for ' : 'Skipped ') : 'Read ';
       ui.report(outcome + title + ' · ' + format(result.rows.length) +
@@ -282,21 +301,24 @@ export async function scanArtists(ui, request, replace, writer) {
     return result;
   }
 
-  async function readArtists(inputs) {
-    const artists = selectedArtists(core, inputs.flatMap(input => input.profiles || []));
-    ui.progress?.({'Artists selected': artists.length});
-    const byRoute = new Map();
+  async function readArtists(profiles, extend = false) {
+    const artists = select(profiles, extend, scan.resolved === scan.requested);
     const groups = artists.map(({id, name, aliases, routes, creditNames}) => {
       for (const route of routes) byRoute.set(route, name);
       return {id, aliases, routes, creditNames};
     });
     for (let after = ''; ; ) {
-      const pending = await ui.db('imports.artists', {job, groups: after ? undefined : groups, after});
-      if (!after && writer && scan.resolved === scan.requested) {
-        const status = await ui.db('imports.status');
+      const pending = await ui.db('imports.artists', {job, groups: after ? undefined : groups, after, extend});
+      if (!after && writer) {
         if (scan.found && !scan.streaming) ui.report('Checking ' + songCount(scan.found) + ' saved on this computer for copies.');
+        const held = scan.deferredNames || 0;
+        const found = scan.found;
         scan = await ui.db('imports.stream', {job});
-        canWrite = status.canAdd && !status.pending;
+        if (held && !scan.deferredNames)
+          ui.report('Checked the credits that listed only an artist name against the full list of artists.');
+        if (scan.found > found)
+          ui.report('Matched ' + songCount(scan.found - found) + ' from releases already read.');
+        ui.progress?.({'Artists selected': scan.matched});
         reportScan();
         await flush(true);
         // Resume a page already saved before an interruption, including 3.x drafts.
@@ -305,6 +327,7 @@ export async function scanArtists(ui, request, replace, writer) {
       if (!pending.length) break;
       for (const channel of pending) {
         after = channel;
+        if (failures.get('artist:' + channel)?.pass === pass) continue;
         const name = byRoute.get(channel);
         if (!name) throw problem('The selected artist has changed. Start another artist scan.');
         const albums = new Set();
@@ -379,23 +402,33 @@ export async function scanArtists(ui, request, replace, writer) {
   }
   if (!scan.finishedReading) {
     const inputs = await localPages(ui, 'inputs', job);
+    const knownProfiles = () => inputs.flatMap(input => input.profiles || []);
+    if (writer) {
+      const status = await ui.db('imports.status');
+      canWrite = status.canAdd && !status.pending;
+    }
     for (;;) {
+      pass++;
       releaseCursor = 0;
+      // On restart, use the saved profiles, releases and queue before another
+      // lookup. On a retry pass, give unfinished catalogs another turn.
+      if (writer && scan.resolved) await readArtists(knownProfiles());
       for (const input of inputs) {
         if (input.profiles) continue;
         const result = await stage('input', input.index, input.value, () => {
           ui.report('Looking up ' + input.value + ' (' + format(input.index + 1) + ' of ' + format(scan.requested) + ')');
           return resolve(reader, input, choices);
         }, {directChannel: input.kind === 'channelId'});
-        if (result?.profiles) input.profiles = result.profiles;
+        if (!result?.profiles) continue;
+        input.profiles = result.profiles;
+        if (writer) {
+          if (scan.resolved === scan.requested) await readArtists(knownProfiles());
+          else if (result.profiles.length) await readArtists(result.profiles, true);
+        }
       }
-      // Resolve short-lived name lookup failures before reading a large
-      // catalog. A new namesake can make a text-only credit ambiguous.
-      if (!writer || scan.resolved === scan.requested) {
-        await readArtists(inputs);
-        await readReleases();
-        await flush(true);
-      }
+      if (!writer) await readArtists(knownProfiles());
+      await readReleases();
+      await flush(true);
       let next = 0;
       for (const {due} of failures.values()) next = Math.max(next, due);
       if (!next) break;
@@ -863,7 +896,8 @@ export function mountImports(application) {
         'MMRPGS will keep both results until you resolve the previous edit.')] : []),
       el('label', {for: request.id}, 'Artist names or YouTube channel IDs'), request,
       el('p', {class: 'muted'}, 'Separate entries with commas or line breaks. Quote names containing commas. ' +
-        'Paste channel IDs without quotes. Only the requested artists and their releases are read from YouTube Music.'),
+        'Paste channel IDs without quotes. Add Songs can start adding songs as soon as it identifies the first artist. ' +
+        'It checks credits that give only a name after looking up all the artists.'),
       row(button('Add missing songs', () => begin(last), 'primary'))));
     lookup.hidden = !choices.length || Boolean(scan);
     preferences.replaceChildren();

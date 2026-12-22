@@ -21,6 +21,7 @@ export function importStatistics(job, start, active) {
   const perMinute = field => active > 0 ? decimal(((job[field] || 0) - (start[field] || 0)) * 60000 / active) : '—';
   return {
     requests: count(job.resolved) + ' / ' + count(job.requested),
+    deferredNames: count(job.deferredNames),
     choices: count(job.undecided),
     artists: job.matched == null ? 'Counting…' : count(completed) + ' / ' + count(job.matched),
     artistsLeft: job.matched == null ? '—' : count(job.matched - completed),
@@ -115,14 +116,14 @@ export function createImportProgress(el, tool = 'import') {
     el('small', {class:'muted'}, 'Totals include saved work. Speeds use only this run and exclude pauses.')
   ] : [
       metrics({requests:'Names and IDs checked', choices:'Choices needed', artists:'Artists processed',
-        artistsLeft:'Artists left', releases:'Releases read / found', releasesLeft:'Known releases left'}),
+        artistsLeft:'Known artists left', releases:'Releases read / found', releasesLeft:'Known releases left'}),
       metrics({found:'Distinct songs found', existing:'Already in collection', added:'Songs added',
         waiting:'Waiting to add', created:'Playlists created', average:'Songs per release'}),
       metrics({elapsed:'Elapsed time', active:'Time running', releaseSpeed:'Releases read per minute',
         songSpeed:'Songs added per minute', retry:'Reads awaiting retry', recovered:'Reads recovered'}),
-      metrics({artistsPartial:'Incomplete artist catalogs', links:'Missing release links', missed:'Releases skipped',
+      metrics({deferredNames:'Name-only credits to check', artistsPartial:'Incomplete artist catalogs', links:'Missing release links', missed:'Releases skipped',
         tracks:'Unreadable tracks'}),
-      el('small', {class:'muted'}, 'Totals include saved work. More releases may turn up as artists are read. ' +
+      el('small', {class:'muted'}, 'Totals include saved work. Artist and release counts change as the scan progresses. ' +
         'Speeds exclude pauses and earlier runs. Percentages show the share of each type checked so far.')
   ];
   const panel = el('div', {class:'stack import-progress', hidden:true},
