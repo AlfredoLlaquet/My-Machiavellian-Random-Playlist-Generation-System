@@ -1,6 +1,9 @@
 """Offline recovery tests for the actual per-account Add Songs database."""
 
 from pathlib import Path
+import json
+import subprocess
+import zipfile
 import sys
 import tempfile
 import unittest
@@ -218,3 +221,47 @@ class ImportTests(unittest.TestCase):
         last = self.call("finish", job=job)
         self.assertEqual(last["remaining"], 1)
         self.assertEqual(self.call("issues", job=job)[0]["skipped"], 1)
+
+    def test_resume_the_actual_303_helper_draft_without_a_second_read_or_edit(self):
+        self.db.close()
+        root = Path(__file__).resolve().parents[1]
+        with zipfile.ZipFile(root / 'installers/MMRPGS-3.0.3.zip') as archive:
+            archive.extractall(self.temp.name)
+        # Reproduce a partial catalog, saved songs and an outstanding album in
+        # the previous helper. It had no counters for edits in an open scan.
+        script = """
+import json, sys
+from database import Database
+db = Database(sys.argv[1], 'first')
+channel, rows = json.load(sys.stdin)
+db.create_playlist(dict(id='PL1', title="Alfredo's __I__", owned=True, number=1))
+db.append('PL1', rows[:1])
+job = db.call('imports.start', dict(inputs=[dict(kind='channelId', value=channel)]))['id']
+profile = dict(id=channel, input=channel, use=True, aliases=[channel])
+db.call('imports.stage', dict(job=job, stage='input', item=0, profiles=[profile]))
+db.call('imports.artists', dict(job=job, channels=[channel]))
+for i in range(3):
+    db.call('imports.stage', dict(job=job, stage='artist', item=channel, albums=['MPRE_one','MPRE_two'],
+                                  error='Missing link', reason='unreadable'))
+db.call('imports.stage', dict(job=job, stage='release', item='MPRE_one', albums=[], rows=rows))
+db.close()
+"""
+        subprocess.run([sys.executable, "-c", script, self.temp.name],
+                       cwd=Path(self.temp.name) / "MMRPGS-3.0.3/native", check=True, text=True,
+                       input=json.dumps([CHANNEL, [song(1), song(2)]]))
+        self.db = Database(self.temp.name, "first")
+        job = self.call("status")["scan"]["id"]
+        self.assertEqual(self.call("artists", job=job, channels=[CHANNEL]), [CHANNEL])
+        scan = self.call("stream", job=job)
+        self.assertEqual([scan["existing"], scan["remaining"]], [1, 1])
+        self.assertEqual([r["album"] for r in self.call("releases", job=job)], ["MPRE_two"])
+        pending = self.call("prepare", job=job)
+        self.assertEqual(pending["ids"], [song(2)["id"]])
+        self.call("confirm", job=job, token=pending["token"])
+        self.reopen()
+        self.assertIsNone(self.call("prepare", job=job))
+        self.call("stage", job=job, stage="artist", item=CHANNEL, albums=["MPRE_one"], missingLinks=1)
+        self.call("stage", job=job, stage="release", item="MPRE_two", albums=[], rows=[song(2), song(3)])
+        saved = self.call("finish", job=job)
+        self.assertEqual([saved[field] for field in ("found", "existing", "added", "remaining")], [3, 1, 1, 1])
+        self.assertEqual(self.call("prepare", job=job)["ids"], [song(3)["id"]])

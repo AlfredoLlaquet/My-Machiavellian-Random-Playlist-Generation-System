@@ -1,4 +1,5 @@
 import { makeCollectionImporterCore, parseMusicRow } from './cores.js';
+import { createImportProgress } from './import-progress.js';
 import { playlistId } from './collection.js';
 import { editProblem, hasErrorAlert } from './connection.js';
 
@@ -50,11 +51,12 @@ function catalogReader(ui, choices) {
       throw Object.assign(error, {fatal: true, retryCatalog: true});
     }
   }
-  const core = makeCollectionImporterCore({
-    post, loadChoices: () => choices,
+  const reader = {post};
+  const core = reader.core = makeCollectionImporterCore({
+    post, pageRead: () => reader.pageRead?.(), loadChoices: () => choices,
     previewFailure: error => ui.warn?.('An artist preview was unavailable. Add Songs kept the search matches.', {}, error)
   });
-  return {core, post};
+  return reader;
 }
 
 function selectedArtists(core, profiles) {
@@ -73,7 +75,7 @@ async function readRelease(reader, id) {
   const body = {browseId: id};
   const page = await post('browse', body);
   const album = core.parseAlbum(page);
-  const result = {rows: [], albums: []};
+  const result = {rows: [], albums: [], unreadableTracks: 0, tracksChecked: 0};
   if (!album.artist && !album.various) {
     throw problem('YouTube Music returned no album artist.');
   }
@@ -84,29 +86,46 @@ async function readRelease(reader, id) {
   const header = core.find(page.header || core.primary(page), 'musicResponsiveHeaderRenderer')[0]
     || core.find(page.header, 'musicDetailHeaderRenderer')[0];
   const name = core.textOf(header?.title);
+  result.title = name || id;
   const seen = new Set();
-  for (;;) {
-    if (!Array.isArray(shelf?.contents)) throw problem('The release has no readable track list.');
-    for (const item of shelf.contents) {
-      if (item?.continuationItemRenderer) continue;
-      if (!item?.musicResponsiveListItemRenderer) throw problem('The release has an unreadable track.');
-      const row = parseMusicRow(item.musicResponsiveListItemRenderer);
-      if (!row.available || !/^[\w-]{11}$/.test(row.id)) continue;
-      const owner = album.various ? row.artists[0] : album.artist;
-      if (!owner) continue;
-      row.album = {id, name: name || row.album?.name || '', ...album};
-      row.owner = owner;
-      if (!row.artists.length && owner) row.artists = [owner];
-      result.rows.push(row);
+  try {
+    for (;;) {
+      if (!Array.isArray(shelf?.contents)) throw problem('The release has no readable track list.');
+      for (const item of shelf.contents) {
+        if (item?.continuationItemRenderer) continue;
+        result.tracksChecked++;
+        let row;
+        try {
+          row = parseMusicRow(item?.musicResponsiveListItemRenderer);
+        } catch {
+          result.unreadableTracks++;
+          continue;
+        }
+        if (!row.available) continue;
+        const owner = album.various ? row.artists[0] : album.artist;
+        if (!owner || !/^[\w-]{11}$/.test(row.id)) {
+          result.unreadableTracks++;
+          continue;
+        }
+        row.album = {id, name: name || row.album?.name || '', ...album};
+        row.owner = owner;
+        if (!row.artists.length && owner) row.artists = [owner];
+        result.rows.push(row);
+      }
+      const next = core.nextPage(shelf, shelf.contents);
+      if (!next) break;
+      if (seen.has(next.token) || seen.size >= 10000) throw problem('The release repeated a page or did not finish.');
+      seen.add(next.token);
+      const more = next.mode === 'query' ? await post('browse', body, {continuation: next.token})
+        : await post('browse', {continuation: next.token});
+      shelf = core.continuationScope(more, shelf.targetId, 'contents');
     }
-    const next = core.nextPage(shelf, shelf.contents);
-    if (!next) break;
-    if (seen.has(next.token) || seen.size >= 10000) throw problem('The release repeated a page or did not finish.');
-    seen.add(next.token);
-    const more = next.mode === 'query' ? await post('browse', body, {continuation: next.token})
-      : await post('browse', {continuation: next.token});
-    shelf = core.continuationScope(more, shelf.targetId, 'contents');
+  } catch (error) {
+    // Keep confirmed rows if a later page is still unavailable on the final attempt.
+    throw Object.assign(error, {partial: result});
   }
+  if (!result.rows.length && result.unreadableTracks)
+    throw Object.assign(problem('The release has an unreadable track.'), {partial: result});
   const albums = new Set();
   for (const carousel of core.find(root, 'musicCarouselShelfRenderer')) {
     const title = core.textOf(carousel.header?.musicCarouselShelfBasicHeaderRenderer?.title);
@@ -115,6 +134,8 @@ async function readRelease(reader, id) {
     }
   }
   result.albums = [...albums];
+  result.missingLinks = albums.missingLinks || 0;
+  result.linksChecked = albums.linksChecked || 0;
   return result;
 }
 
@@ -136,7 +157,13 @@ async function resolve(reader, input, choices) {
 // Each finished input, artist route and release is a separate transaction.
 // Give new work a turn before retrying anything that failed. The helper keeps
 // the draft in the same account even if Firefox closes between attempts.
-export async function scanArtists(ui, request, replace) {
+// Only the dashboard starts the writer. Tests and repair tools can also
+// exercise the reader independently without editing a Music playlist.
+export function addMissingSongs(ui, request, replace) {
+  return scanArtists(ui, request, replace, {after: 0, refused: [], rejectedSongs: 0});
+}
+
+export async function scanArtists(ui, request, replace, writer) {
   const choices = await savedChoices(ui);
   const reader = catalogReader(ui, choices);
   const {core} = reader;
@@ -146,6 +173,22 @@ export async function scanArtists(ui, request, replace) {
   const job = scan.id;
   const now = () => ui.now?.() ?? Date.now();
   const failures = new Map();
+  const priorAttempts = new Map();
+  if (writer && scan.unfinished) {
+    for (const issue of await localPages(ui, 'issues', job)) {
+      if (!issue.skipped) priorAttempts.set(issue.stage + ':' + issue.item, Math.min(2, issue.failures || 0));
+    }
+  }
+  let releaseCursor = 0, canWrite = false, sinceBatch = 0, lastFlush;
+  let artistName = '', notedOmissions = false;
+  async function flush(force = false) {
+    if (!canWrite || !scan.remaining || writer.blocked) return;
+    if (!force && lastFlush !== undefined && scan.remaining < 50 && sinceBatch < 12 && now() - lastFlush < 10000) return;
+    scan = await sendBatches(ui, scan, writer, 1);
+    lastFlush = now();
+    sinceBatch = 0;
+    reportScan();
+  }
   const reasons = {
     input: 'Add Songs could not finish looking up a requested artist.',
     artist: 'Add Songs could not read the list of releases for an artist.',
@@ -159,13 +202,17 @@ export async function scanArtists(ui, request, replace) {
   };
 
   function reportScan() {
+    if (scan.streaming) reportAdditions(ui, scan);
+    else ui.tally?.(scan);
     ui.progress?.({
       'Names and channel IDs requested': scan.requested, 'Names and channel IDs processed': scan.resolved,
       'Artists read': scan.artistsRead, 'Releases found': scan.releases,
       'Releases read': scan.releasesRead, 'Distinct songs found': scan.found,
       'Artist and release attempts': scan.attempts, 'Artist and release reads recovered': scan.recovered,
       'Artist and release reads skipped': scan.skipped, 'Unfinished artist and release reads': scan.unfinished,
-      'Artist choices needed': scan.undecided
+      'Artist choices needed': scan.undecided, 'Release links missing': scan.missingLinks || 0,
+      'Release links checked': scan.linksChecked || 0, 'Tracks checked': scan.tracksChecked || 0,
+      'Unreadable tracks': scan.unreadableTracks || 0, 'Releases skipped': scan.releasesSkipped || 0
     });
   }
 
@@ -174,6 +221,7 @@ export async function scanArtists(ui, request, replace) {
     const previous = failures.get(key);
     if (previous && !previous.due) return;
     await ui.checkpoint();
+    if (previous || priorAttempts.has(key)) ui.report('Retrying ' + label + '.');
     let result;
     try {
       result = await load();
@@ -186,23 +234,47 @@ export async function scanArtists(ui, request, replace) {
         result = {profiles: [], warning: label + ' — No artist profile was found.'};
         ui.warn?.('Add Songs skipped a requested artist whose profile could not be found.', {}, error);
       } else {
-        const attempt = (previous?.attempt || 0) + 1;
+        const attempt = (previous?.attempt || priorAttempts.get(key) || 0) + 1;
         const reason = error.protected ? 'protected' : [400, 403, 404, 410].includes(status) ? 'unavailable'
           : status || error.retryable ? 'temporary' : 'unreadable';
         // The connection handles service-wide waits. These two later attempts
         // are for this item alone, with no second set of short network retries.
-        const retry = attempt < 3 && !['protected', 'unavailable'].includes(reason);
+        const partialCatalog = writer && stage === 'artist' && reason === 'unreadable';
+        const retry = !partialCatalog && attempt < 3 && !['protected', 'unavailable'].includes(reason);
         const due = retry ? now() + (attempt === 1 ? 1000 : 3000) + Math.floor(Math.random() * 250) : 0;
         failures.set(key, {attempt, due});
         result = {error: label + ' — ' + explanations[reason], due, reason, httpStatus: status};
         if (partialAlbums) result.albums = [...partialAlbums];
+        if (writer && !retry) {
+          result = {albums: [], rows: [], profiles: [], ...error.partial, ...result,
+            missingLinks: partialAlbums?.missingLinks || 0, linksChecked: partialAlbums?.linksChecked || 0,
+            warning: result.error};
+          delete result.error;
+        }
         if (!previous) ui.warn?.(reasons[stage], {}, error);
-        ui.report(result.error + (retry ? ' Add Songs will try again automatically.' :
+        if (result.error) ui.report(result.error + (retry ? ' Add Songs will try again automatically.' :
           ' Add Songs will keep the other results.'));
       }
     }
     if (!result.error) failures.delete(key);
+    if (result.warning) ui.report(result.warning);
+    if (result.missingLinks || result.unreadableTracks) {
+      if (!notedOmissions)
+        ui.warn?.('Add Songs kept the readable entries and skipped individual missing links or tracks.');
+      notedOmissions = true;
+      if (result.missingLinks) ui.report(label + ' · Missing release links: ' + format(result.missingLinks) + '.');
+      if (result.unreadableTracks) ui.report(label + ' · Unreadable tracks: ' + format(result.unreadableTracks) + '.');
+    }
     scan = await ui.db('imports.stage', {job, stage, item, ...result});
+    if (stage === 'artist' && !result.error) {
+      ui.report('Finished checking ' + label + ' · ' + format(scan.artistsRead + scan.artistsPartial) +
+        ' of ' + format(scan.matched) + ' artists processed.');
+    }
+    if (stage === 'release' && !result.error) {
+      ui.report((result.warning ? 'Kept partial results for ' : 'Read ') + (result.title || item) +
+        ' (' + item + ') · ' + format(result.rows.length) + ' usable tracks · ' +
+        songCount(scan.newlyFound) + ' new to this request.');
+    }
     reportScan();
     while (core.artistPages.size > 128) core.artistPages.delete(core.artistPages.keys().next().value);
     return result;
@@ -218,45 +290,79 @@ export async function scanArtists(ui, request, replace) {
     });
     for (let after = ''; ; ) {
       const pending = await ui.db('imports.artists', {job, groups: after ? undefined : groups, after});
+      if (!after && writer && scan.resolved === scan.requested) {
+        const status = await ui.db('imports.status');
+        if (scan.found && !scan.streaming) ui.report('Checking ' + songCount(scan.found) + ' saved on this computer for copies.');
+        scan = await ui.db('imports.stream', {job});
+        canWrite = status.canAdd && !status.pending;
+        reportScan();
+        await flush(true);
+        // Resume a page already saved before an interruption, including 3.x drafts.
+        await readReleases();
+      }
       if (!pending.length) break;
       for (const channel of pending) {
         after = channel;
         const name = byRoute.get(channel);
         if (!name) throw problem('The selected artist has changed. Start another artist scan.');
         const albums = new Set();
-        await stage('artist', channel, name, async () => {
-          ui.report('Reading releases for ' + name + '.');
-          await core.artistCatalog({id: channel}, albums);
-          return {albums: [...albums]};
-        }, {partialAlbums: albums});
+        artistName = name;
+        // Never reinterpret a failed database operation or an uncertain
+        // playlist edit as a missing catalog page.
+        if (writer) reader.pageRead = async () => {
+          if (!albums.size) return;
+          try {
+            const previous = scan.releases;
+            scan = await ui.db('imports.discover', {job, channel, albums: [...albums]});
+            albums.clear();
+            const count = scan.releases - previous;
+            if (count) {
+              ui.report(name + ' · Found ' + format(count) + ' more releases.');
+              reportScan();
+              await readReleases();
+            }
+          } catch (error) {
+            throw Object.assign(error, {fatal: true, retryCatalog: false});
+          }
+        };
+        try {
+          await stage('artist', channel, name, async () => {
+            ui.report('Reading releases for ' + name + '.');
+            await core.artistCatalog({id: channel}, albums);
+            return {albums: [...albums], missingLinks: albums.missingLinks || 0, linksChecked: albums.linksChecked || 0};
+          }, {partialAlbums: albums});
+        } finally {
+          reader.pageRead = null;
+        }
+        if (writer) {
+          await readReleases();
+          await flush(true);
+        }
+        artistName = '';
         core.artistPages.delete(channel);
       }
     }
   }
 
   async function readReleases() {
-    for (let after = 0; ; ) {
-      const releases = await ui.db('imports.releases', {job, after});
+    for (;;) {
+      const releases = await ui.db('imports.releases', {job, after: releaseCursor});
       if (!releases.length) break;
-      after = releases.at(-1).serial;
-      let stop = false;
-      async function worker() {
-        while (!stop && releases.length) {
-          const {album} = releases.shift();
-          try {
-            await stage('release', album, album, () => readRelease(reader, album));
-            ui.report('Read ' + format(scan.releasesRead) + ' of ' + format(scan.releases) +
-              ' releases. Found ' + format(scan.found) + ' distinct songs so far.');
-          } catch (error) {
-            stop = true;
-            throw error;
-          }
-        }
+      releaseCursor = releases.at(-1).serial;
+      while (releases.length) {
+        // Read at most three releases at once. Settle every read before
+        // reserving a write, even if a sibling was canceled.
+        const group = releases.splice(0, writer && !scan.releasesRead ? 1 : 3);
+        const results = await Promise.allSettled(group.map(({album}) =>
+          stage('release', album, album, () => {
+            ui.report('Reading ' + album + (artistName ? ' for ' + artistName : '') + '.');
+            return readRelease(reader, album);
+          })));
+        const stopped = results.find(w => w.status === 'rejected');
+        if (stopped) throw stopped.reason;
+        sinceBatch += group.length;
+        await flush();
       }
-      // Wait for every in-flight result before another scan can start.
-      const workers = await Promise.allSettled(Array.from({length: Math.min(3, releases.length)}, worker));
-      const stopped = workers.find(w => w.status === 'rejected');
-      if (stopped) throw stopped.reason;
     }
   }
 
@@ -272,6 +378,7 @@ export async function scanArtists(ui, request, replace) {
   if (!scan.finishedReading) {
     const inputs = await localPages(ui, 'inputs', job);
     for (;;) {
+      releaseCursor = 0;
       for (const input of inputs) {
         if (input.profiles) continue;
         const result = await stage('input', input.index, input.value, () => {
@@ -280,8 +387,13 @@ export async function scanArtists(ui, request, replace) {
         }, {directChannel: input.kind === 'channelId'});
         if (result?.profiles) input.profiles = result.profiles;
       }
-      await readArtists(inputs);
-      await readReleases();
+      // Resolve short-lived name lookup failures before reading a large
+      // catalog. A new namesake can make a text-only credit ambiguous.
+      if (!writer || scan.resolved === scan.requested) {
+        await readArtists(inputs);
+        await readReleases();
+        await flush(true);
+      }
       let next = 0;
       for (const {due} of failures.values()) next = Math.max(next, due);
       if (!next) break;
@@ -297,7 +409,7 @@ export async function scanArtists(ui, request, replace) {
     reportScan();
     if (failures.size || scan.undecided) {
       const action = scan.undecided ? 'Choose the artists to include and select Save choices and continue.'
-        : 'Choose Resume artist scan or Skip failed reads and continue.';
+        : 'Choose Resume artist scan to continue.';
       ui.report('Progress saved. ' + format(scan.found) + ' distinct songs so far. ' +
         format(failures.size) + ' reads unfinished. ' + format(scan.undecided) + ' choices left. ' + action);
       return null;
@@ -311,10 +423,11 @@ export async function scanArtists(ui, request, replace) {
   }
   reportAdditions(ui, last);
   ui.report('Artist scan saved. ' + songCount(last.remaining) + ' to add.');
-  return last;
+  return writer ? addFromCatalog(ui, last.id, writer) : last;
 }
 
 function reportAdditions(ui, last) {
+  ui.tally?.(last);
   ui.progress?.({
     'Songs already in the collection': last.existing, 'Songs added': last.added,
     'Songs left to add': last.remaining, 'Playlists created': last.created
@@ -364,7 +477,7 @@ function waitingForCollection(status) {
   return 'In Collection, choose Read all unread playlists so Add Songs can check for existing songs.';
 }
 
-export async function addFromCatalog(ui, job) {
+export async function addFromCatalog(ui, job, writer = {after: 0, refused: [], rejectedSongs: 0}) {
   const status = await ui.db('imports.status');
   if (status.last?.id !== job) throw problem('This artist request has changed. Check the latest scan in Add Songs.');
   reportAdditions(ui, status.last);
@@ -373,15 +486,25 @@ export async function addFromCatalog(ui, job) {
     ui.report(waitingForCollection(status) + ' Then choose Resume additions in Add Songs.');
     return status.last;
   }
-  const refused = [];
-  let after = 0, rejectedSongs = 0, refusal;
+  return sendBatches(ui, status.last, writer, Infinity);
+}
+
+async function sendBatches(ui, request, writer, limit) {
+  const job = request.id;
+  const {refused} = writer;
   for (;;) {
     await ui.checkpoint();
     // The helper commits the destination and exact batch before sending them
     // to Firefox. Losing a response must never produce an automatic replay.
-    const pending = await ui.db('imports.prepare', {job, after, refused});
+    const pending = await ui.db('imports.prepare', {job, after: writer.after, refused});
     if (!pending) {
-      const {last} = await ui.db('imports.status');
+      const status = await ui.db('imports.status');
+      const last = status.scan?.id === job ? status.scan : status.last;
+      if (limit !== Infinity) {
+        writer.blocked = Boolean(refused.length && writer.refusal && last.remaining);
+        return last;
+      }
+      const {refusal} = writer;
       reportAdditions(ui, last);
       if (refusal) {
         const access = [403,404,410].includes(refusal.httpStatus) ?
@@ -396,10 +519,10 @@ export async function addFromCatalog(ui, job) {
           ' Choose Resume additions to continue with the remaining ' + songCount(last.remaining) + '.' : ''));
       return last;
     }
-    if (refusal) {
+    if (writer.refusal) {
       ui.warn?.('YouTube Music refused a batch. Add Songs saved those songs for later and is trying other songs.',
-        {'Songs refused': rejectedSongs}, refusal);
-      refusal = null;
+        {'Songs refused': writer.rejectedSongs}, writer.refusal);
+      writer.refusal = null;
     }
     const reference = {job, token: pending.token};
     const creating = pending.kind === 'create';
@@ -421,16 +544,17 @@ export async function addFromCatalog(ui, job) {
       ui.progress?.({'Edits needing verification': 0});
       if (creating && error.definite && error.httpStatus && !error.fatal && !error.unsent && !error.canceled)
         error.message = 'YouTube Music refused to create the playlist (HTTP ' + error.httpStatus + '). ' +
-          'The artist scan is saved. Choose Resume additions to try again or Use a playlist you created manually.';
+          'Your progress is saved. Choose ' + (request.streaming ? 'Resume artist scan' : 'Resume additions') +
+          ' to try again or Use a playlist you created manually.';
       if (creating || error.unsent || error.fatal || error.canceled ||
           ![400, 403, 404, 410, 413].includes(error.httpStatus)) throw error;
       // Only a definite refusal leaves capacity and membership known. Move
       // past these songs without resending them, even to another playlist.
       if ([403, 404, 410].includes(error.httpStatus)) refused.push(pending.id);
-      after = pending.through;
-      rejectedSongs += pending.ids.length;
-      ui.progress?.({'Songs refused': rejectedSongs});
-      refusal = error;
+      writer.after = pending.through;
+      writer.rejectedSongs += pending.ids.length;
+      ui.progress?.({'Songs refused': writer.rejectedSongs});
+      writer.refusal = error;
       continue;
     }
     if (response && editProblem(response))
@@ -449,13 +573,16 @@ export async function addFromCatalog(ui, job) {
         'Entries without IDs in this batch': missing
       });
     }
-    ui.report('Added ' + songCount(last.added) + '. ' + format(last.remaining) + ' left.');
+    ui.report(creating ? 'Created ' + pending.title + '.' :
+      'YouTube Music confirmed ' + songCount(pending.ids.length) + ' in ' + pending.title +
+      '. ' + format(last.remaining) + ' waiting to be added.');
+    if (!creating && --limit === 0) return last;
   }
 }
 
 export async function checkSavedAdditions(ui, last, pending) {
   const current = await ui.db('imports.status');
-  if (current.last?.id !== last.id || !current.pending || current.pending.token !== pending.token ||
+  if (current.pending?.job !== last.id || !current.pending || current.pending.token !== pending.token ||
       pending.kind !== 'add' || current.pending.id !== pending.id)
     throw problem('This addition has changed. Check the current destination in Add Songs.');
   ui.progress?.({'Edits needing verification': 1});
@@ -472,10 +599,14 @@ export async function checkSavedAdditions(ui, last, pending) {
     (found ? 'The song is in this playlist.' : 'The song is missing from this playlist.') :
     'MMRPGS found ' + format(found) + ' of the ' + pending.ids.length + ' songs in the last batch.';
   ui.report(result + ' ' + songCount(next.remaining) + ' left to add.' +
-    (next.remaining ? ' ' + (status.canAdd ? 'Choose Resume additions to continue.' : waitingForCollection(status)) : ''));
+    (status.scan?.id === last.id ? ' Choose Resume artist scan to continue.' :
+      next.remaining ? ' ' + (status.canAdd ? 'Choose Resume additions to continue.' : waitingForCollection(status)) : ''));
 }
 
-export function mountImports(ui) {
+export function mountImports(application) {
+  const monitor = createImportProgress(application.el);
+  const ui = Object.create(application);
+  ui.tally = monitor.tally;
   const section = ui.section('imports');
   const el = ui.el;
   const card = (...children) => el('div', {class: 'card stack'}, ...children);
@@ -491,23 +622,34 @@ export function mountImports(ui) {
   const lookup = el('details', {}, el('summary', {}, 'Saved artist choices'));
   const preferences = el('div', {class: 'stack'});
   lookup.append(preferences);
-  section.append(draft, saved, controls, lookup);
+  section.append(monitor.panel, draft, saved, controls, lookup);
+  function runImport(action) {
+    ui.watchImport(monitor);
+    return action();
+  }
   let generation = 0;
 
   async function begin(last) {
     if (last?.remaining && !await ui.confirm('Once the new scan finishes and any unconfirmed edit is resolved, ' +
         'the new list will replace the ' + format(last.remaining) + ' songs waiting to be added. ' +
-        'Songs already added will stay. Start the new scan?')) return;
-    const complete = await scanArtists(ui, request.value, last?.id);
-    if (complete) await addFromCatalog(ui, complete.id);
+        'Add Songs may begin adding songs while reading releases. Songs already added will stay. Start the new scan?')) return;
+    await runImport(() => addMissingSongs(ui, request.value, last?.id));
+  }
+
+  function panelSummary(container, scan) {
+    container.append(el('p', {}, 'Incomplete artist catalogs: ' + format(scan.artistsPartial || 0) +
+      '. Missing release links: ' + format(scan.missingLinks || 0) + '. Releases skipped: ' +
+      format(scan.releasesSkipped || 0) + ' of ' + format(scan.releases) +
+      '. Unreadable tracks: ' + format(scan.unreadableTracks || 0) + '.'));
   }
 
   function messages(container, issues, scan) {
+    if (scan.missingLinks || scan.unreadableTracks || scan.artistsPartial || scan.releasesSkipped) {
+      panelSummary(container, scan);
+    }
     if (scan.recovered || scan.skipped || issues.length) {
-      container.append(el('p', {}, 'Add Songs made ' + format(scan.attempts || 0) +
-        (scan.attempts === 1 ? ' attempt' : ' attempts') + ' to read artists and releases. ' +
-        format(scan.recovered || 0) + ' succeeded on retry and ' + format(scan.skipped || 0) +
-        (scan.skipped === 1 ? ' was skipped.' : ' were skipped.')));
+      container.append(el('p', {}, 'Recovered on retry: ' + format(scan.recovered || 0) +
+        '. Skipped names, artist pages or releases: ' + format(scan.skipped || 0) + '.'));
     }
     if (!issues.length) return;
     const details = el('details', {}, el('summary', {}, 'Read problems and skipped items (' + format(issues.length) + ')'));
@@ -525,6 +667,13 @@ export function mountImports(ui) {
       el('p', {}, format(scan.resolved) + ' of ' + format(scan.requested) + ' names and IDs processed. ' +
           format(scan.artistsRead) + ' artists and ' + format(scan.releasesRead) + ' releases read. ' +
           format(scan.found) + ' distinct songs saved' + (scan.finishedReading ? '.' : ' so far.')));
+    if (scan.streaming) {
+      panel.append(el('p', {}, format(scan.existing) + ' already in the collection · ' +
+        format(scan.added) + ' added · ' + format(scan.remaining) + ' waiting to be added.'));
+      if (pending?.job === job) verifyEdit(panel, scan, pending);
+      else if (scan.remaining && !pending) panel.append(el('details', {},
+        el('summary', {}, 'Use a playlist you created manually'), adopt(job, null)));
+    }
     if (scan.finishedReading) {
       panel.append(el('p', {}, pending ?
         'Check the previous edit below. MMRPGS will keep both scans until you decide which songs to add.' :
@@ -547,27 +696,25 @@ export function mountImports(ui) {
       }
     }
     messages(panel, issues, scan);
-    async function resume(skip) {
+    async function resume() {
       const chosen = decisions.filter(d => d.choice.value).map(d => ({
         index: d.index, id: d.id, use: d.choice.value === 'yes'
       }));
-      if (skip && !await ui.confirm('Skip the failed reads? Some songs may be missing from the result.')) return;
       if (chosen.length) await ui.db('imports.choose', {job, decisions: chosen});
-      if (skip) await ui.db('imports.skip', {job});
-      const complete = await scanArtists(ui);
-      if (complete) await addFromCatalog(ui, complete.id);
+      await runImport(() => addMissingSongs(ui));
     }
     const actions = row();
-    if (!scan.finishedReading || !pending) {
-      actions.append(button(scan.undecided ? 'Save choices and continue' : 'Resume artist scan', () => resume(false), 'primary'));
-    }
-    if (issues.some(i => !i.skipped)) actions.append(button('Skip failed reads and continue', () => resume(true)));
-    actions.append(button(scan.finishedReading ? 'Discard new scan' : 'Discard unfinished scan', async () => {
-      if (await ui.confirm('Discard this artist scan? The previous scan and any remaining additions will stay.')) {
-        await ui.db('imports.discard', {job});
-        ui.report('Artist scan discarded.');
+    if (pending?.job !== job) {
+      if (!scan.finishedReading || !pending) {
+        actions.append(button(scan.undecided ? 'Save choices and continue' : 'Resume artist scan', resume, 'primary'));
       }
-    }, 'danger'));
+      actions.append(button(scan.finishedReading ? 'Discard new scan' : 'Discard unfinished scan', async () => {
+        if (await ui.confirm('Discard this request and its waiting songs? Songs already added and the previous scan will stay.')) {
+          await ui.db('imports.discard', {job});
+          ui.report('Artist scan discarded.');
+        }
+      }, 'danger'));
+    }
     panel.append(actions);
     return panel;
   }
@@ -583,7 +730,7 @@ export function mountImports(ui) {
         await ui.db('imports.use', {job, id});
       }
       const status = await ui.db('imports.status');
-      ui.report('Destination saved. ' + (status.canAdd ? 'Choose Resume additions to continue.' : waitingForCollection(status)));
+      ui.report('Destination saved. ' + (status.scan?.id === job ? 'Choose Resume artist scan to continue.' : status.canAdd ? 'Choose Resume additions to continue.' : waitingForCollection(status)));
     }));
   }
 
@@ -626,6 +773,28 @@ export function mountImports(ui) {
     return details;
   }
 
+  function verifyEdit(panel, last, pending) {
+    const job = last.id;
+    if (pending?.kind === 'add') {
+      panel.append(el('p', {}, 'YouTube Music may have accepted the last batch. Choose Check this playlist to read only ' +
+        pending.title + ' (' + pending.id.slice(-8) + '). MMRPGS will report how many songs arrived. ' +
+        'It will wait for you to resume before sending any more songs.'),
+        row(button('Check this playlist', () => checkSavedAdditions(ui, last, pending), 'primary')));
+    } else if (pending?.kind === 'create') {
+      panel.append(el('p', {}, 'YouTube Music may already have created ' + pending.title +
+        '. Look in your YouTube Music library. If you find the new playlist, open it and paste its address below. ' +
+        'Choose No playlist was created only after checking that the new playlist is missing.'),
+        adopt(job, pending), row(button('No playlist was created', async () => {
+          if (!await ui.confirm('Have you checked that ' + pending.title +
+              ' was never created? Resuming may otherwise create a second playlist with the same name.')) return;
+          await ui.db('imports.rejected', {job, token: pending.token});
+          const current = await ui.db('imports.status');
+          ui.report('The creation attempt has been cleared. ' +
+            (current.scan?.id === job ? 'Choose Resume artist scan to continue.' : current.canAdd ? 'Choose Resume additions to try again.' : waitingForCollection(current)));
+        })));
+    }
+  }
+
   function lastCard(status, inputs, issues) {
     const {last, pending, destination} = status;
     const job = last.id;
@@ -644,34 +813,21 @@ export function mountImports(ui) {
     }
     messages(panel, issues, last);
     if (status.scan && additionCoverage(status)) panel.append(el('p', {}, additionCoverage(status)));
-    if (pending?.kind === 'add') {
-      panel.append(el('p', {}, 'YouTube Music may have accepted the last batch. Choose Check this playlist to read only ' +
-        pending.title + ' (' + pending.id.slice(-8) + '). MMRPGS will report how many songs arrived. ' +
-        'It will wait for you to resume before sending any more songs.'),
-        row(button('Check this playlist', () => checkSavedAdditions(ui, last, pending), 'primary')));
-    } else if (pending?.kind === 'create') {
-      panel.append(el('p', {}, 'YouTube Music may already have created ' + pending.title +
-        '. Look in your YouTube Music library. If you find the new playlist, open it and paste its address below. ' +
-        'Choose No playlist was created only after checking that the new playlist is missing.'),
-        adopt(job, pending), row(button('No playlist was created', async () => {
-          if (!await ui.confirm('Have you checked that ' + pending.title +
-              ' was never created? Resuming may otherwise create a second playlist with the same name.')) return;
-          await ui.db('imports.rejected', {job, token: pending.token});
-          const current = await ui.db('imports.status');
-          ui.report('The creation attempt has been cleared. ' +
-            (current.canAdd ? 'Choose Resume additions to try again.' : waitingForCollection(current)));
-        })));
+    if (pending?.job === job) {
+      verifyEdit(panel, last, pending);
+    } else if (pending) {
+      panel.append(el('p', {}, 'Check the unconfirmed edit in the current request before adding more songs.'));
     } else if (last.remaining && !status.canAdd) {
       panel.append(el('p', {}, waitingForCollection(status) + ' Then choose Resume additions here.'));
     } else if (last.remaining) {
-      panel.append(row(button('Resume additions', () => addFromCatalog(ui, job), 'primary')),
+      panel.append(row(button('Resume additions', () => runImport(() => addFromCatalog(ui, job)), 'primary')),
         el('details', {}, el('summary', {}, 'Use a playlist you created manually'),
           el('p', {}, 'Choose a numbered, editable collection playlist with at least 500 free slots.'),
           adopt(job, null)));
     }
     const description = el('details', {}, el('summary', {}, 'Names, channel IDs and selected artists'));
     for (const entry of inputs) {
-      const artists = entry.profiles.filter(p => p.use).map(p => artistLink(p.id, p.name));
+      const artists = (entry.profiles || []).filter(p => p.use).map(p => artistLink(p.id, p.name));
       description.append(row(entry.value, ...(artists.length ? artists : ['No artist selected'])));
     }
     panel.append(description);

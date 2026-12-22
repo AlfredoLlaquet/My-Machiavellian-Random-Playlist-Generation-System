@@ -5,7 +5,7 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-MMRPGS 3.0.3 combines the five Music tools in one Firefox extension.
+MMRPGS 4.0.0 combines the five Music tools in one Firefox extension.
 A local Python 3.11 or newer helper keeps separate SQLite databases
 per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
@@ -84,6 +84,13 @@ deleting the database. A full or partial refresh from a previous version
 may lack the album choice. Require the reader to choose before resuming.
 Avoid assigning a guessed position to an older unfinished playlist.
 
+List backups in local time with their size and filename. New copies
+record whether the owner chose “Back up now” or the helper made a copy
+before upgrading or restoring. Do not guess why older copies exist.
+“Delete backup” requires confirmation of one named copy. Check its
+account, name, directory and file identity again before removing it.
+Never follow a symbolic link or remove a replacement copy.
+
 The “Back up now” button creates a dated SQLite snapshot for the current
 account. “Restore backup” accepts a regular file listed in that account’s
 backups folder. Open the backup read-only, validate its format and run
@@ -120,9 +127,9 @@ replies, missing results, repeated pages and conflicting identifiers
 explicitly. A playlist page with both valid entries and an error notice
 can be incomplete. Check the target of continuation pages, reject empty
 song records and distinguish recognized empty results from error text.
-Missing links for matching artists and listed releases leave reads
-unfinished. Preserve complete data and independently identified
-releases.
+A missing profile address can hide a namesake. Never silently choose
+another artist in that situation. An individual release without a usable
+link cannot invalidate its neighbors or trigger an artist retry.
 
 An overall success can conceal a conflicting result for one song or a
 negative subscription state for the requested channel. Inspect individual
@@ -252,6 +259,32 @@ Five Music tools
   Reuse songs on a shared release when a later choice adds an artist.
   Save skipped items separately from reads that still need another try.
 
+  A single command handles reading and adding. Resolve identities before
+  committing edits so that text credits are unambiguous. Save the release
+  IDs on each catalog page before fetching its continuation. Read the
+  first release and begin adding eligible songs immediately. Group up to
+  three further reads between writes. Share one writer and save additions
+  in groups of up to 50. Also send short groups after 12 release reads,
+  after ten seconds at the next opportunity or when an artist finishes.
+  Keep a 3.x draft. Compare saved songs locally and begin sending them
+  before revisiting unfinished catalogs. Retain every confirmed addition
+  when choices expand the set of eligible songs or the scan finishes.
+
+  Skip isolated malformed entries and continue. Preserve readable tracks
+  from an incomplete release. Count a failed release once even if several
+  attempts failed. Keep skipped releases separate from missing links,
+  unreadable tracks, partially read artists and unresolved name choices.
+  On resume, use saved retry counts. Never require an acknowledgment for
+  ordinary omissions. Stop for uncertain edits, account or storage errors.
+
+  Show progress and the private log throughout the operation. Count both
+  completed work and work left among the known releases. Discovery can
+  increase the total. Count additions only after Music confirms them.
+  Measure rates from the change in saved counters during this run and
+  exclude pauses. Limit the visible text to the last 300 lines, follow
+  the newest line unless scrolling is paused, and copy every line in
+  the run. Never include these private names in a shareable diagnostic.
+
   Completing the scan means artist and song reading is complete, even
   with zero additions. Preserve both scans until an older uncertain edit
   is settled. Replace completed results in one transaction. Compare video
@@ -261,7 +294,8 @@ Five Music tools
   Record the destination and up to 50 additions before sending. Save
   confirmed edits and queue progress together. A rejection can leave
   songs for a later run. After an uncertain addition, require “Check this
-  playlist” before “Resume additions.” If creation was uncertain, verify
+  playlist” before resuming the open scan or its additions. If creation
+  was uncertain, verify
   the number, permission and capacity through “Read and use this playlist.”
   Require confirmation for “No playlist was created.”
 
@@ -562,7 +596,7 @@ For a new version, set matching versions in extension/manifest.json and
 native/host.py. Check the fallback version in extension/connection.js,
 the tests, scripts/package.py, README.md, mmrpgs.txt and BETTER_AGENTS.md.
 Update the packaged instructions, links and module lists. Keep previous
-release archives and checksums intact. Use the original 3.0.1 and 3.0.2
+release archives and checksums intact. Use the original 3.0.1, 3.0.2 and 3.0.3
 archives in installers for upgrade tests. Never include a profile,
 private database, credentials or test data in the archive.
 
@@ -606,7 +640,7 @@ and contents of each member. Test the distribution itself every time.
 For changes to the extension, helper or package, run these browser checks
 from the project directory on FreeBSD. Repeat them with the candidate ZIP.
 Extract the entire archive and copy all three scripts into a tests folder
-inside the extracted MMRPGS-3.0.3 folder. Run the same commands from that
+inside the extracted MMRPGS-4.0.0 folder. Run the same commands from that
 folder. Use the extension and helper supplied by the ZIP without rebuilding
 or copying any other program files into the extracted folder.
 
@@ -650,6 +684,12 @@ album requests. Verify 319 saved playlists at the first album request and
 After restarting Firefox expect no Music requests until Resume refresh,
 then only the outstanding playlist and its album. Record actual elapsed
 time. Distinguish a shortened run from a full overnight test.
+
+Test a stopped 3.0.3 Add Songs request with a partial artist, an unread
+release and songs already saved in the draft. Include an existing song
+and an interrupted write. Confirm that completed reads and additions
+survive reopening. Check the visible log, clipboard, counters, backup
+selection and deletion with the simulated website.
 
 Also verify upgrades from the real 3.0.1 and 3.0.2 helper installations.
 For each version, use a disposable home with a custom collection folder.

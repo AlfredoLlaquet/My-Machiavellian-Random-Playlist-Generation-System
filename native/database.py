@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import tempfile
 import unicodedata
 import uuid
@@ -25,7 +26,7 @@ PLAYLIST_ID = re.compile(r"[A-Za-z0-9_-]{2,150}")
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 TITLE = re.compile(r"[ _]*Alfredo's *__(?P<numeral>[IVXLCDM]+)__")
 RATINGS = {"unknown": 0, "unrated": 1, "like": 2, "dislike": 3}
-BACKUP = re.compile(r"MMRPGS-\d{8}-\d{6}-\d{6}\.sqlite")
+BACKUP = re.compile(r"MMRPGS-([0-9]{8}-[0-9]{6}-[0-9]{6})(?:-(manual|upgrade|restore))?\.sqlite")
 
 
 def roman(number):
@@ -491,7 +492,54 @@ class Database:
                     rating=excluded.rating,copies=excluded.copies""", records)
             self.db.executemany("INSERT OR IGNORE INTO pool(video) VALUES(?)", additions)
 
+    def backup_details(self, folder, name):
+        match = BACKUP.fullmatch(name) if isinstance(name, str) else None
+        if not match:
+            return None
+        try:
+            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        try:
+            date = datetime.strptime(match[1], "%Y%m%d-%H%M%S-%f").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+        # The confirmation applies to the exact copy listed on the dashboard.
+        identity = (self.identity, name, info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns)
+        return dict(created=date.isoformat(), reason=match[2], size=info.st_size,
+                    token=hashlib.sha256(packed(identity).encode()).hexdigest())
+
+    @contextmanager
+    def open_backups(self):
+        folder = os.open(self.backups, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            yield folder
+        finally:
+            os.close(folder)
+
+    def delete_backup(self, data):
+        name = data.get("name")
+        with self.open_backups() as folder:
+            details = self.backup_details(folder, name)
+            if not details or details["token"] != data.get("token"):
+                raise ValueError("The selected backup changed or is missing. Choose a backup from the current list.")
+            # Check the owner even if someone copied another account’s
+            # database into this backup directory.
+            path = self.backups / name
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as copy:
+                copy.execute("PRAGMA trusted_schema=OFF")
+                self._validate(copy, allow_legacy=True)
+            if details != self.backup_details(folder, name):
+                raise ValueError("The selected backup changed. No backup was deleted.")
+            os.unlink(name, dir_fd=folder)
+        return {"name": name}
+
     def status(self, kept_changes=0):
+        with self.open_backups() as folder:
+            copies = {name: detail for name in os.listdir(folder)
+                      if (detail := self.backup_details(folder, name))}
         playlists = self.playlists()
         refresh = self.get("refresh")
         if refresh:
@@ -508,8 +556,7 @@ class Database:
             "eligible": self.db.execute("SELECT coalesce(max(slot),0) FROM pool").fetchone()[0],
             **dict(self.db.execute("SELECT * FROM totals").fetchone()),
             "path": str(self.path), "refresh": refresh,
-            "backups": sorted((p.name for p in self.backups.iterdir()
-                               if BACKUP.fullmatch(p.name) and not p.is_symlink() and p.is_file()), reverse=True)
+            "backups": sorted(copies, reverse=True), "backupDetails": copies
         }
 
     def _removals(self, targets):
@@ -697,6 +744,8 @@ class Database:
             raise ValueError("The extension sent an unreadable operation.")
         if op == "collection.backup":
             return self.backup()
+        if op == "collection.deleteBackup":
+            return self.delete_backup(data)
         if op == "collection.restore":
             return self.restore(data.get("name"))
         with self._transaction():
@@ -774,9 +823,10 @@ class Database:
         return {"rows": [{**row, "artists": json.loads(row["artists"])} for row in matches[:limit]],
                 "more": len(matches) > limit}
 
-    def backup(self, allow_legacy=False):
+    def backup(self, allow_legacy=False, before_restore=False):
         # SQLite's backup operation also captures committed pages in any journal.
-        name = datetime.now(timezone.utc).strftime("MMRPGS-%Y%m%d-%H%M%S-%f.sqlite")
+        reason = "upgrade" if allow_legacy else "restore" if before_restore else "manual"
+        name = datetime.now(timezone.utc).strftime("MMRPGS-%Y%m%d-%H%M%S-%f-") + reason + ".sqlite"
         target = self.backups / name
         with tempfile.NamedTemporaryFile(dir=self.backups, delete=False) as handle:
             temporary = Path(handle.name)
@@ -894,6 +944,6 @@ class Database:
                         self._protect_edits(current)
                 finally:
                     self.db = current
-                self.backup()
+                self.backup(before_restore=True)
                 restored.backup(self.db)
         return self.status()

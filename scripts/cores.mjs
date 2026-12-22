@@ -97,6 +97,8 @@ export async function buildCores() {
         'if (mustStop(e)) throw e;\n        ' + retry);
       strict = strict.trimEnd().slice(0,-1) +
         "  throw Object.assign(new Error('Too many catalog pages.'), {fatal:true, retryCatalog:true});\n  }\n";
+      // Commit the IDs on each page before requesting its continuation.
+      strict = once(strict, '      let next;', '      await deps.pageRead?.();\n      let next;');
       code = once(code, walk, strict);
       // An empty shelf is a usable answer. A missing shelf cannot establish
       // that an artist has no matches or no releases. Retain the releases
@@ -108,8 +110,13 @@ export async function buildCores() {
         '        fail("YouTube Music omitted the profile address of a matching artist.");'
       ].join('\n'));
       code = once(code, ' albums.add(e.browseId);', [
-        ' albums.add(e.browseId);',
-        '    else if (r && cardTitle(r)) fail("YouTube Music omitted the address of a listed release.");'
+        ' {',
+        '      albums.add(e.browseId);',
+        '      albums.linksChecked = (albums.linksChecked || 0) + 1;',
+        '    } else if (r && cardTitle(r) && !e?.browseId && !r.navigationEndpoint?.watchEndpoint) {',
+        '      albums.missingLinks = (albums.missingLinks || 0) + 1;',
+        '      albums.linksChecked = (albums.linksChecked || 0) + 1;',
+        '    }'
       ].join('\n'));
       code = once(code, "    for (const r of find(root, 'musicCardShelfRenderer')) consume({ musicCardShelfRenderer: r });",
         "    if (!find(root, 'musicCardShelfRenderer').length && !find(root, 'musicShelfRenderer').length &&\n" +
@@ -158,6 +165,8 @@ export async function buildCores() {
           '      }'
         ].join('\n'));
       }
+      allShelves = once(allShelves, '          for (const row of value.rows) if (row.album) albums.add(row.album.id);',
+        '          for (const row of value.rows) if (row.album) albums.add(row.album.id);\n          await deps.pageRead?.();');
       allShelves = allShelves.trimEnd().slice(0,-1) + '  if (incomplete) throw incomplete;\n  }\n';
       code = once(code, catalog, allShelves);
     }

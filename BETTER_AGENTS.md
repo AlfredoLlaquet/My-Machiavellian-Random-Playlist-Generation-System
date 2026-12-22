@@ -55,6 +55,14 @@ In this file, the agents must maintain the change history, record the decisions 
 | 2026-12-21 · Simulated ratings | With 1,534,500 songs, the packaged tools filled all 5,000 places after replacing 100 dislikes. Reopening confirmed all 100 saved dislikes. In a separate draw of 500, failure of the first lookup caused no further rating requests. | Additional checks used 1, 49, 50, 51, 100, 101 and 151 candidates. All 35 combinations passed, including groups with no remaining song. The seven standalone installers are unchanged. |
 | 2026-12-21 · FreeBSD 15.1 | QEMU desktop run `run-t6ukxq9t` used Python 3.11.18, SQLite 3.54.1 and Firefox 162.0.2. The first browser session timed out before the extension loaded. Lowering the priority of background tests let Firefox start within the original time limit. | The two-session test with the extracted ZIP checked both rating requests, the exact playlist and the saved ratings. The dashboard test used X11 keyboard events. The 3.0.3 ZIP digest is `8a08bb2c02c17bb54e7328ab0b79c03fd614e9741bccd3ba963eda87e096f024`. |
 | 2026-12-21 · FreeBSD builds and refresh | Node.js 20.20.2 and 24.24.0 reproduced the seven installers, the ZIP and its checksum byte for byte. The standard suites cover 208 JavaScript and 60 Python tests. Run the separate scale test on Linux. | The extracted ZIP made 671 simulated requests in 353.4 seconds. After restart it waited for Resume refresh and made two requests in 6.8 seconds. The last useful replies arrived at 349.3 and 2.4 seconds. Peak resident memory for a child process was 716,192 KiB. |
+| 2026-12-22 · 4.0.0 | Alfredo wants usable releases added as they arrive, even when individual entries fail. Resolve artist identities, then compare and add while reading each catalog. Resume saved 3.x drafts and verify uncertain edits against the correct scan. | The importer in the extension and helper shares one queue of distinct video IDs per request. The extension records skipped entries separately from interrupted work. The seven standalone installers stay unchanged. |
+| 2026-12-22 · Progress and backups | Show real progress, elapsed and active time, processing rates and the full private log. Identify backups by local time and size. Delete one selected copy after confirmation. | Keep log contents out of the diagnostic report. The helper validates the owner and selected file again before deletion. |
+
+## Verification in progress for 4.0.0
+
+The local build and package check passed 214 JavaScript tests and 62 standard Python tests. The installed helper upgrade checks from 3.0.1, 3.0.2 and 3.0.3 passed. The previous and new packaged helpers also passed a synthetic recovery test with 977,765 saved songs. The simulation recorded 118,291 successful release reads, four outstanding releases and 292 unfinished artists. It kept the first 50 confirmed additions after reopening and returned the next 50 songs.
+
+The Debian 13 desktop in run `run-gdlf69gn` passed two Firefox sessions and the keyboard test. Finish checking the final archive, both Node.js builds and the separate large database test. The FreeBSD 15.1 emulator in run `run-y4tnq6w1` exited with signal 9 during package installation while Debian was running. Its writable disk passed the image check. Restart FreeBSD separately, finish installing the packages, then run both builds and the Firefox tests from source and the extracted ZIP. Verify the archive and the immutable downloads before promotion. No live Music account is used.
 
 ## Repository file map
 
@@ -93,6 +101,7 @@ In this file, the agents must maintain the change history, record the decisions 
 | [extension/connection.js](extension/connection.js) | Coordinates Music request timing, checks for contradictory edit results and reassembles large replies from the helper. Excludes rating checks and edits from automatic retries. |
 | [extension/collection.js](extension/collection.js) | Handles explicit reads, scheduling, searches, backups and recovery of a selected playlist. |
 | [extension/albums.js](extension/albums.js) | Reads up to three album pages together, records each outcome and gives due playlist retries a turn. |
+| [extension/import-progress.js](extension/import-progress.js) | Shows live counts and speeds, keeps the private operation log and copies the full run. |
 | [extension/imports.js](extension/imports.js) | Reads artist catalogs and releases, presents choices and uses durable addition batches. |
 | [extension/ratings.js](extension/ratings.js) | Reads current ratings for the next songs, recognizes explicit ratings for each video and checks replacements before the playlist changes. |
 | [extension/actions.js](extension/actions.js) | Presents the other four tools and performs the requested Music operations. |
@@ -100,13 +109,14 @@ In this file, the agents must maintain the change history, record the decisions 
 | [native/host.py](native/host.py) | Checks versions before opening a collection. Splits replies that exceed the size Firefox allows per message. Supplies error codes and source lines for reports. |
 | [native/database.py](native/database.py) | Stores account data, entries, tracks, credits, refresh progress, the latest report and backups. Updates every saved copy of a video when Music reports a clear rating. |
 | [native/albums.py](native/albums.py) | Keeps a persistent queue of album credits, selects work by due time and protects earlier credits during replacement. |
-| [native/imports.py](native/imports.py) | Keeps a draft scan, the completed scan and its pending changes independently. |
+| [native/imports.py](native/imports.py) | Saves discoveries, queued songs and confirmed additions for both the current and previous request. |
 | [native/actions.py](native/actions.py) | Maintains sampling and artist indexes, subscriptions, duplicate choices and rating progress. |
 | [scripts/cores.mjs](scripts/cores.mjs) | Shares the bookmarklet parsers with the extension and adds checks for incomplete or conflicting pages before the helper replaces saved data. |
 | [scripts/package.py](scripts/package.py) | Builds and checks the ready-to-use ZIP, getting the version from the manifest. |
 | [installers/MMRPGS-3.0.0.zip](installers/MMRPGS-3.0.0.zip), [checksum](installers/MMRPGS-3.0.0.zip.sha256) | Supply the exact release files. Generated `extension/cores.js` and `extension/icons/` are included inside the archive. |
 | [installers/MMRPGS-3.0.1.zip](installers/MMRPGS-3.0.1.zip), [checksum](installers/MMRPGS-3.0.1.zip.sha256) | Provide the extension with partial discovery and diagnostic reports, the matching helper, instructions, generated modules, icons and licenses. |
 | [installers/MMRPGS-3.0.2.zip](installers/MMRPGS-3.0.2.zip), [checksum](installers/MMRPGS-3.0.2.zip.sha256) | Supply the matching extension and helper with resumable playlist and album work, instructions, generated modules, icons and licenses. |
+| [installers/MMRPGS-4.0.0.zip](installers/MMRPGS-4.0.0.zip), [checksum](installers/MMRPGS-4.0.0.zip.sha256) | Provide the extension with live Add Songs progress, release-by-release additions and individual backup deletion. |
 | [installers/MMRPGS-3.0.3.zip](installers/MMRPGS-3.0.3.zip), [checksum](installers/MMRPGS-3.0.3.zip.sha256) | Provide the extension and helper that check ratings before adding songs to a random playlist. |
 | [tests/connection.test.mjs](tests/connection.test.mjs) | Checks timeouts, shared waits, the original account, cancellation and safe helper reconnection. |
 | [tests/albums.test.mjs](tests/albums.test.mjs), [tests/test_albums.py](tests/test_albums.py) | Check fairness, due times, interrupted batches, new albums, earlier credits and the size of the database work. |

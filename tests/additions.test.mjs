@@ -66,7 +66,7 @@ function mount(ui) {
     return node;
   }
   Object.assign(ui, {el, section: () => el('section'), active: () => 'imports',
-    onRefresh: fn => {render = fn;}, run: (_, action) => action(),
+    onRefresh: fn => {render = fn;}, watchImport() {}, run: (_, action) => action(),
     refreshPlaylist: (id, options) => refreshPlaylist(ui, id, options)});
   mountImports(ui);
   return {

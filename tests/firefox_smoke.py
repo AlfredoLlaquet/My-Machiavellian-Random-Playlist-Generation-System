@@ -221,7 +221,7 @@ def make_test_extension(home, site, first, scenario=None):
         }
         async function run() {
           await until(() => !get("#sections").hidden && !get("#sections").inert);
-          let warnedWhileReading = false;
+          let warnedWhileReading = false, copied;
           if (FIRST_RUN) {
             const notice = get("#running-warning");
             new MutationObserver(() => {
@@ -257,7 +257,7 @@ def make_test_extension(home, site, first, scenario=None):
               throw Error("An incomplete list needs a visible warning and diagnostic controls.");
             const expected = checkReport("Playlists found: 424","Numbered playlists: 1","gridContinuation",
               "items missing","HTTP 200","Playlists saved: 1");
-            let copied, downloaded;
+            let downloaded;
             // Capture the data at the browser boundary without changing the desktop clipboard or downloads.
             Object.defineProperty(navigator.clipboard, "writeText", {value:async text => {copied = text;}});
             const original = HTMLAnchorElement.prototype.click;
@@ -274,6 +274,29 @@ def make_test_extension(home, site, first, scenario=None):
             URL.createObjectURL = makeURL;
             if (!downloaded || await contents !== expected || copied !== expected)
               throw Error("The shared report differs from the preview.");
+            const originalConfirm = window.confirm;
+            let prompt;
+            window.confirm = text => {prompt = text; return false;};
+            const selector = () => get('#collection select[aria-label="Choose a backup"]');
+            const backups = () => selector()?.options.length || 0;
+            const before = backups();
+            for (let n = 1; n <= 2; n++) {
+              button("Back up now").click();
+              await until(() => button("Delete backup") && backups() === before + n);
+            }
+            if (!selector().options[0].text.includes("Back up now")) throw Error("The backup reason is missing.");
+            const kept = selector().value;
+            selector().selectedIndex = 1;
+            const removed = selector().value;
+            button("Delete backup").click();
+            await until(() => button("Delete backup") && prompt?.includes(removed));
+            if (backups() !== before + 2) throw Error("Cancel deleted a backup.");
+            selector().value = removed;
+            window.confirm = text => text.includes(removed);
+            button("Delete backup").click();
+            await until(() => button("Delete backup") && backups() === before + 1);
+            window.confirm = originalConfirm;
+            if (selector().value !== kept) throw Error("The wrong backup was deleted.");
           } else checkReport("Tool: Add Songs", "HTTP 403", "Result: Failed");
           await visit("imports", FIRST_RUN ? "Add missing songs" : "Resume additions");
           if (FIRST_RUN) {
@@ -286,10 +309,20 @@ def make_test_extension(home, site, first, scenario=None):
             if (get("#report-actions").hidden || get("footer").dataset.state !== "circle-x")
               throw Error("The failed write needs diagnostic controls.");
             checkReport("Tool: Add Songs", "HTTP 403", "Result: Failed", "browse/edit_playlist");
+            const log = get("#import-log");
+            if (!log.readOnly || !log.value.includes("Adding 1 song") ||
+                get('[data-count="found"]').textContent !== "1" ||
+                get('[data-count="added"]').textContent !== "0" ||
+                get('[data-count="waiting"]').textContent !== "1")
+              throw Error("The running log or counters lost the refused batch. " + log.value);
+            button("Copy entire log").click();
+            if (copied !== log.value) throw Error("The clipboard differs from the operation log.");
           } else {
             button("Resume additions").click();
             await until(() => get("#process").hidden && get("#imports").textContent.includes("0 remaining"));
             if (!get("#report-actions").hidden) throw Error("The retry should have succeeded.");
+            if (get('[data-count="added"]').textContent !== "1" || get('[data-count="waiting"]').textContent !== "0")
+              throw Error("The confirmed song is missing from the progress display.");
             checkReport("Tool: Add Songs", "HTTP 403");
             await visit("artists", "List artists");
             get("#artists input[type=number]").value = "1";

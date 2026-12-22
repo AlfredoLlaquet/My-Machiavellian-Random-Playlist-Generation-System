@@ -96,6 +96,7 @@ function warn(message, facts, reason, earlierDiscovery, privateMessage) {
   current.log.warn(message, facts, reason, earlierDiscovery);
   // The dashboard can identify a playlist. The shareable report must never name it.
   const display = privateMessage || message;
+  current.monitor?.record(display);
   current.waiting = !!facts?.['Wait in seconds'];
   notice.hidden = current.finishing || current.canceled || (current.waiting && current.paused);
   if (notice.textContent !== display) notice.textContent = display;
@@ -195,11 +196,18 @@ async function waitForMusic(ms) {
 }
 function report(message) {
   if (disconnected) return;
-  if (current) current.detail = message;
+  if (current) {
+    current.detail = message;
+    current.monitor?.record(message);
+    if (current.monitor && !current.waiting) notice.hidden = true;
+  }
   if (!current?.paused && !current?.canceled) show(message, current ? 'activity' : 'circle-check');
 }
 function recoveryControl(job) {
-  if (active !== 'collection' || sections.hidden) return;
+  if (sections.hidden) return;
+  if (active === 'imports') return [...byId(active).querySelectorAll('button.primary:enabled')]
+    .find(button => button.textContent !== 'Add missing songs');
+  if (active !== 'collection') return;
   const credits = byId(active).querySelector('[data-recovery=albums]:enabled');
   if (job.title === 'Read missing album credits') return credits;
   if (['Resume refresh','Refresh entire collection','Refresh selected playlists','Read all unread playlists'].includes(job.title))
@@ -253,6 +261,7 @@ async function run(title, action) {
       } else show(result, failure ? 'triangle-alert' : 'circle-check');
     }
   } finally {
+    job.monitor?.finish(failure || stale || (disconnected && new Error('The local helper disconnected.')));
     current = null;
     byId('reload-controls').disabled = sections.inert = false;
     byId('process').hidden = notice.hidden = true;
@@ -268,6 +277,7 @@ async function run(title, action) {
 byId('pause').onclick = () => {
   if (!current || current.finishing || current.canceled) return;
   current.paused = !current.paused;
+  current.monitor?.pause(current.paused);
   current.pauseReached = false;
   if (current.waiting) notice.hidden = current.paused;
   byId('pause').textContent = current.paused ? 'Resume' : 'Pause';
@@ -277,6 +287,7 @@ byId('pause').onclick = () => {
 byId('stop').onclick = () => {
   if (!current || current.finishing || current.canceled) return;
   current.canceled = true;
+  current.monitor?.record('Cancel requested. Waiting for outstanding requests.');
   current.paused = false;
   notice.hidden = true;
   byId('pause').disabled = byId('stop').disabled = true;
@@ -349,6 +360,10 @@ async function start() {
   };
   const ui = {
     ...music, db, el, report, error, run, checkpoint, delay, warn,
+    watchImport(monitor) {
+      current.monitor = monitor;
+      monitor.begin(current.title);
+    },
     progress:facts => current?.log.progress(facts),
     discoveryDetails:reason => current?.log.discoveryDetails(reason),
     active:() => active, section:byId, confirm:async text => window.confirm(text),

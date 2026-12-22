@@ -6,7 +6,7 @@ import {connectMusic, connectDatabase} from '../extension/connection.js';
 import {scanArtists} from '../extension/imports.js';
 import {nativeFixture} from './native-fixture.mjs';
 
-const environment = {app:'3.0.3', firefox:'162.0.2', os:'freebsd'};
+const environment = {app:'4.0.0', firefox:'162.0.2', os:'freebsd'};
 const secret = 'never-copy-this';
 const reply = result => ({ok:true, metadata:{status:200}, result});
 const makeLog = () => createReport('Collection', 'Refresh entire collection', environment);
@@ -134,7 +134,7 @@ test('Private labels, disguised helper errors and hostile saved warnings stay ou
   assert.equal(checkedReport(text), text);
   const injected = [
     'Operation: ' + name, name + ': 2', 'Last local operation: actions.' + name,
-    'HTTP 403 ' + name, 'Version: 3.0.3 ' + name, '#31 · player · attempt 1 · 4 ms · error ' + name,
+    'HTTP 403 ' + name, 'Version: 4.0.0 ' + name, '#31 · player · attempt 1 · 4 ms · error ' + name,
     'Error. ' + name + '. The original wording was omitted to avoid sharing private information.',
     'Extension source lines: ' + name + '/app.js:8', name, name + 'Error'
   ];

@@ -420,6 +420,45 @@ class SavedCollection(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("collection.search", {"limit": -99})
 
+    def test_delete_only_the_selected_backup_and_reject_a_stale_or_unsafe_request(self):
+        self.begin(1)
+        self.save(1, track(1))
+        self.call("refresh.finish")
+        first = self.call("collection.backup")
+        second = self.call("collection.backup")
+        copies = self.call("collection.status")["backupDetails"]
+        name = first["name"]
+        selected = dict(name=name, token=copies[name]["token"])
+        self.assertEqual(copies[name]["reason"], "manual")
+        self.assertGreater(copies[name]["size"], 0)
+        self.assertTrue(copies[name]["created"].endswith("+00:00"))
+        with self.assertRaises(ValueError):
+            self.call("collection.deleteBackup", dict(name="../" + name, token=selected["token"]))
+        with self.assertRaises(ValueError):
+            self.call("collection.deleteBackup", dict(name=second["name"], token=selected["token"]))
+        other = Database(self.directory, "account B")
+        self.addCleanup(other.close)
+        shutil.copyfile(first["path"], other.backups / name)
+        with self.assertRaisesRegex(ValueError, "different account"):
+            other.call("collection.deleteBackup", dict(name=name, token=other.status()["backupDetails"][name]["token"]))
+        path = Path(first["path"])
+        path.unlink()
+        path.symlink_to(second["path"])
+        self.assertNotIn(name, self.db.status()["backups"])
+        with self.assertRaises(ValueError):
+            self.call("collection.deleteBackup", selected)
+        path.unlink()
+        shutil.copyfile(second["path"], path)
+        with self.assertRaises(ValueError):
+            self.call("collection.deleteBackup", selected)
+        selected["token"] = self.db.status()["backupDetails"][name]["token"]
+        self.call("collection.deleteBackup", selected)
+        self.assertEqual(self.db.status()["backups"], [second["name"]])
+        self.assertEqual(self.db.status()["songs"], 1)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.call("collection.restore", second)["songs"], 1)
+        self.assertEqual(self.db.status()["backupDetails"][self.db.status()["backups"][0]]["reason"], "restore")
+
     def test_backups_preserve_progress_and_check_account_and_schema(self):
         self.begin(1, 2)
         self.save(1, track(1))
@@ -597,7 +636,7 @@ class SavedCollection(unittest.TestCase):
             self.assertTrue(unchanged.execute("SELECT value FROM settings WHERE key='identity'").fetchone())
 
 
-def request(op, data=None, identifier=7, account="account A", version="3.0.3"):
+def request(op, data=None, identifier=7, account="account A", version="4.0.0"):
     return encode({"op": op, "id": identifier, "account": account, "version": version, "data": data or {}})
 
 
@@ -637,7 +676,7 @@ class FirefoxConnection(unittest.TestCase):
             ]
             serve(directory, io.BytesIO(b"".join(messages)), output)
             handshake, outdated, missing = decoded(output.getvalue())
-            self.assertEqual(handshake["result"], {"version": "3.0.3"})
+            self.assertEqual(handshake["result"], {"version": "4.0.0"})
             for failure in (outdated, missing):
                 self.assertFalse(failure["ok"])
                 self.assertIn("same MMRPGS download", failure["error"])

@@ -13,7 +13,7 @@ FILES = [
     "LICENSE",
     "extension/manifest.json", "extension/record.svg", "extension/background.js",
     "extension/app.html", "extension/app.js", "extension/app.css", "extension/music.js",
-    "extension/connection.js", "extension/collection.js", "extension/imports.js",
+    "extension/connection.js", "extension/collection.js", "extension/imports.js", "extension/import-progress.js",
     "extension/diagnostics.js", "extension/report-messages.js", "extension/albums.js",
     "extension/actions.js", "extension/ratings.js", "extension/cores.js", "extension/icons/LICENSE.txt",
     "native/install.py", "native/host.py", "native/database.py", "native/imports.py", "native/actions.py",
@@ -78,7 +78,22 @@ Reading them can take hours. Clear the checkbox to read them later.
 Already have a collection? MMRPGS uses your saved songs. You can pick up
 unfinished work without starting a new refresh. If an older refresh did
 not save your album choice, choose whether to read credits before resuming.
-Back up now is optional.
+Back up now is optional. In Database and backups, choose a copy by its
+local date and time. Delete backup permanently removes the selected copy
+after you confirm the filename. The current collection stays in place.
+
+Add Songs
+
+Choose Add missing songs once. The tool adds songs as it reads releases.
+It keeps the usable entries when a link or track is missing. The progress
+panel shows how many songs Music has confirmed. Copy entire log includes
+the whole current run, including artist and playlist names.
+
+To finish a stopped request from an earlier version, choose Resume artist
+scan. Add Songs reuses the saved releases and compares the songs with
+your local collection. For a completed scan with songs still waiting,
+choose Resume additions. If Music may have accepted an edit, check that
+edit in Add Songs before continuing.
 
 Making a random playlist
 

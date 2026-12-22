@@ -111,3 +111,12 @@ body:has(#report-actions:not([hidden])) main{padding-bottom:min(52vh,340px)}
   nav{grid-template-columns:repeat(2,minmax(0,1fr))}
   .picker label{align-items:flex-start;flex-wrap:wrap}
 }
+.import-progress{scroll-margin:12px}
+.import-progress .card{gap:12px;padding:18px 22px}
+.import-progress strong{color:var(--teal)}
+.import-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:10px 14px;margin:0;padding:10px 0 0;border-top:1px solid var(--line)}
+.import-metrics dt,.import-progress small{font-size:13px;color:var(--muted)}
+.import-metrics dd{margin:2px 0 0;font-size:17px;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.import-metrics:nth-of-type(2){background:#eff7f3;border-radius:8px;padding:10px;border:none;color:var(--teal)}
+.import-progress label{font-size:16px;margin-right:auto;font-weight:700}
+#import-log{font:13px/1.6 ui-monospace,monospace;background:#f8faf8;white-space:pre;overflow:auto}

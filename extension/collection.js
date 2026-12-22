@@ -450,7 +450,19 @@ export function mountCollection(ui) {
       }) : null),boxes,buttons,addressControls()));
   }
   function showBackups() {
-    const selector = e('select',{'aria-label':'Choose a backup'}, ...status.backups.map(name=>e('option',{value:name},name)));
+    const labels = {manual:'Back up now', upgrade:'Before a database upgrade', restore:'Before a restore'};
+    const date = new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'long'});
+    function describe(name) {
+      const copy = status.backupDetails?.[name];
+      if (!copy) return name;
+      return date.format(new Date(copy.created)) + ' · ' +
+        (copy.size / 1048576).toLocaleString('en-US', {maximumFractionDigits:2}) + ' MiB · ' +
+        (labels[copy.reason] || 'Earlier version');
+    }
+    const selector = e('select',{'aria-label':'Choose a backup'},
+      ...status.backups.map(name=>e('option',{value:name},describe(name))));
+    const filename = e('code',{},selector.value);
+    selector.onchange = () => { filename.textContent = selector.value; };
     maintenance.replaceChildren(card(e('h2',{},'Database and backups'),e('code',{},status.path),
       note('Backups are optional. Restoring one replaces the collection, choices and unfinished work on this computer. It cannot undo changes on YouTube Music.'),
       row(button('Back up now', async()=>{
@@ -458,14 +470,25 @@ export function mountCollection(ui) {
         ui.report('Backup saved to ' + result.path);
       }), status.backups.length ? selector : null, status.backups.length ? button('Restore backup',async()=>{
         const name = selector.value;
-        if (!await ui.confirm('Replace your local database with ' + name + '? MMRPGS will first back up the current database. ' +
+        if (!await ui.confirm('Replace your local database with ' + describe(name) + ' (' + name +
+          ')? MMRPGS will first back up the current database. ' +
           'Changes made on YouTube Music since that backup will remain. Review saved jobs before resuming them.')) {
           ui.report('Your saved collection is unchanged.');
           return;
         }
         await ui.db('collection.restore',{name});
         location.reload();
-      },'danger') : null)));
+      },'danger') : null, status.backups.length ? button('Delete backup',async()=>{
+        const name = selector.value;
+        const copy = status.backupDetails[name];
+        if (!await ui.confirm('Permanently delete this backup?\n\n' + describe(name) + '\n' + name +
+          '\n\nYour current collection and all other backups will stay. You cannot undo the deletion.')) {
+          ui.report('No backup was deleted.');
+          return;
+        }
+        await ui.db('collection.deleteBackup', {name, token:copy.token});
+        ui.report('Deleted ' + name + '.');
+      },'danger') : null), status.backups.length ? filename : note('No backups saved for this account.')));
   }
   function showUnfinished(plan) {
     const remaining = plan.remaining.length;
