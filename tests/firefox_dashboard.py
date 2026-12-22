@@ -96,9 +96,13 @@ async function confirmOnce(name, parts, protectedAction = true) {
   window.confirm = text => { prompts.push(text); return prompts.length === 2; };
   if (allow.checked) allow.click();
   if (protectedAction) {
+    // Firefox can retain focus on a button when the dashboard disables it.
+    // Try to reach the locked button from a different, enabled control.
+    allow.focus();
     control.click();
     control.focus();
-    check(control.disabled && document.activeElement !== control && !prompts.length && idle(), name + " unlocked");
+    check(control.disabled && !prompts.length && idle(), name + " started while locked");
+    check(document.activeElement === allow, name + " took focus while locked");
     allow.click();
   }
   check(control === button(name), name + " unavailable");
