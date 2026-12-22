@@ -246,21 +246,18 @@ test('an unfinished first refresh permits local selections and protects even an 
   assert.deepEqual(requests, ['music/get_queue', 'playlist/create']);
 });
 
-test('a duet cannot force an avoidable relaxation after playback or across alias credits', async t => {
+test('a duet cannot force a fourth pass above the limit after playback or across alias credits', async t => {
   const duet = track(1, { artists: [artist, collaborator] });
   const solo = track(2);
   const second = track(3, { artists: [{ ...collaborator, id: 'MPLA' + collaborator.id, name: 'Other spelling' }] });
   const ui = await collection(t, [duet, solo, second]);
   for (let pass = 0; pass < 5; pass++) {
     const draw = await ui.db('actions.draw', { count: 2, hundredths: 1, preferred: [duet.id] });
-    assert.equal(draw.relaxed, false);
     assert.equal(draw.highest, 1);
     assert.deepEqual(draw.ids.sort(), [solo.id, second.id]);
   }
-  const all = await drawSongs(ui, { count: 3, percent: 0.01 });
-  assert.equal(all.highest, 2);
-  assert.equal(all.relaxed, true);
-  assert.match(ui.warnings[0].message, /raised the limit/);
+  await assert.rejects(drawSongs(ui, { count: 3, percent: 0.01 }), /2 of 3.*artist variety.*No playlist/);
+  assert.deepEqual(ui.warnings, []);
 });
 
 test('unknown playback, mismatched replies and unavailable songs have separate counts and replacements', async t => {
@@ -308,13 +305,14 @@ test('playback exhaustion, a lost session and cancellation stop before creation'
   assert.equal(await ui.db('actions.sample'), null);
 });
 
-test('repeated malformed playback responses cannot cause a request for every song on disk', async t => {
-  const ui = await collection(t, rows(100));
-  let requests = 0;
-  ui.post = endpoint => { assert.equal(endpoint, 'player'); requests++; return {}; };
-  await assert.rejects(createListeningPlaylist(ui, options(100, true)), /50 songs in a row/);
-  assert.equal(requests, 50);
-  assert.equal(await ui.db('actions.sample'), null);
+test('more than fifty independent playback failures still allow the other songs through', async t => {
+  const ui = await collection(t, rows(151));
+  const { plays, songs } = listeningSession(ui, ids => ratings(ids), (_, index) =>
+    index <= 51 ? {} : { playabilityStatus: { status: 'OK' } });
+  const result = await createListeningPlaylist(ui, options(100, true));
+  assert.equal(plays.length, 151);
+  assert.equal(result.selection.failedChecks, 51);
+  assert.deepEqual(new Set(songs), new Set(plays.slice(51)));
 });
 
 test('a lost creation reply needs an explicit address and matching ownership, title and ordered songs', async t => {

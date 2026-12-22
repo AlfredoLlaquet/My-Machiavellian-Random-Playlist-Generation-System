@@ -128,7 +128,6 @@ class Scale(unittest.TestCase):
                     started = time.monotonic()
                     result = db.call("actions.draw", {"count": size, "hundredths": limit})
                     self.assertEqual(len(set(result["ids"])), size)
-                    self.assertFalse(result["relaxed"])
                     self.assertLessEqual(result["highest"], result["limit"])
                     print(f"Local selection of {size:,} songs took {time.monotonic() - started:.3f} seconds.", flush=True)
                 started = time.monotonic()
@@ -636,7 +635,7 @@ class SavedCollection(unittest.TestCase):
             self.assertTrue(unchanged.execute("SELECT value FROM settings WHERE key='identity'").fetchone())
 
 
-def request(op, data=None, identifier=7, account="account A", version="4.0.0"):
+def request(op, data=None, identifier=7, account="account A", version="5.0.0"):
     return encode({"op": op, "id": identifier, "account": account, "version": version, "data": data or {}})
 
 
@@ -676,7 +675,7 @@ class FirefoxConnection(unittest.TestCase):
             ]
             serve(directory, io.BytesIO(b"".join(messages)), output)
             handshake, outdated, missing = decoded(output.getvalue())
-            self.assertEqual(handshake["result"], {"version": "4.0.0"})
+            self.assertEqual(handshake["result"], {"version": "5.0.0"})
             for failure in (outdated, missing):
                 self.assertFalse(failure["ok"])
                 self.assertIn("same MMRPGS download", failure["error"])

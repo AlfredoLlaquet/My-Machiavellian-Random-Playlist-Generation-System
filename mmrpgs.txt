@@ -5,7 +5,7 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-MMRPGS 4.0.0 combines the five Music tools in one Firefox extension.
+MMRPGS 5.0.0 combines the five Music tools in one Firefox extension.
 A local Python 3.11 or newer helper keeps separate SQLite databases
 per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
@@ -640,7 +640,7 @@ and contents of each member. Test the distribution itself every time.
 For changes to the extension, helper or package, run these browser checks
 from the project directory on FreeBSD. Repeat them with the candidate ZIP.
 Extract the entire archive and copy all three scripts into a tests folder
-inside the extracted MMRPGS-4.0.0 folder. Run the same commands from that
+inside the extracted MMRPGS-5.0.0 folder. Run the same commands from that
 folder. Use the extension and helper supplied by the ZIP without rebuilding
 or copying any other program files into the extracted folder.
 

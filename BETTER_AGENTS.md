@@ -24,6 +24,12 @@ In this file, the agents must maintain the change history, record the decisions 
 - Reserve the destination, exact entries or channel before an edit. On restore, check each tool's pending work against the live database. A local backup cannot undo a Music edit. Test the loss of a reply separately from a request that never left Firefox. Keep the report safe to share even when local storage fails.
 - When testing Random Songs, record the rating requests separately from the playlist edits. A failed rating request must never delay the next edit with a retry. Confirm that a clear dislike removes only the matching video, that the replacement gets its own check and that an unclear rating leaves the saved value intact.
 
+## 5.0.0 verification in progress · December 22, 2026
+
+The helper and dashboard now enforce the artist limit, preserve the saved order and artist identities, display each tool's progress, and protect the eight Collection operations. Initial checks passed 214 JavaScript and 62 standard Python tests. The seven standalone installers are unchanged. The agenttools QEMU sessions are FreeBSD 15.1 Quarterly `run-juihbgej` and Debian 13 `run-nzwupswr`. The first FreeBSD package catalog update timed out in an earlier session. The current guest is installing prerequisites.
+
+Next, run the 1,534,500-song scale test on Debian, finish the boundary, recovery, upgrade, permission and log tests, and review the shared controls. Update the user and maintenance guides and ZIP instructions. Build and verify with Node.js 20 and 24, exercise Firefox on the source and extracted package, then check the release target and both downloads before promotion. No 5.0.0 release exists yet. Use only simulated Music accounts.
+
 ## Change history and decisions
 
 | Date | Change and reason | Where the decision applies |

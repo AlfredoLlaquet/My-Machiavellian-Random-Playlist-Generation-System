@@ -66,46 +66,56 @@ export async function playback(ui, id) {
 
 // A failure here must not put playlist creation on a retry schedule.
 // The next run can try ratings again, including after a restart.
-async function readRatings(ui, ids, run) {
-  if (run.unavailable || !ids.length) return [];
+async function readRatings(ui, ids, run, summary) {
+  if (!ids.length) return [];
   await ui.checkpoint();
-  ui.report('Checking your current ratings on YouTube Music…');
-  let ratings;
-  try {
-    const reply = await ui.post('music/get_queue', { videoIds: ids });
-    if (!Array.isArray(reply?.queueDatas)) throw Error('YouTube Music did not return a list of songs.');
-    ratings = queueRatings(reply, ids);
-  } catch (error) {
-    if (mustStop(error)) throw error;
-    run.unavailable = true;
-    ui.warn?.('YouTube Music did not return ratings. Random Songs will finish this run using the saved choices.', {}, error);
-    return [];
+  let ratings = [];
+  if (!run.unavailable) {
+    ui.report('Checking current ratings for ' + ids.length + (ids.length === 1 ? ' song…' : ' songs…'));
+    try {
+      const reply = await ui.post('music/get_queue', { videoIds: ids });
+      if (!Array.isArray(reply?.queueDatas)) throw Error('YouTube Music did not return a list of songs.');
+      ratings = queueRatings(reply, ids);
+    } catch (error) {
+      if (mustStop(error)) throw error;
+      run.unavailable = true;
+      ui.warn?.('YouTube Music did not return ratings. Random Songs will finish this run using the saved choices.', {}, error);
+    }
+    await ui.checkpoint();
+    if (ratings.length) await ui.db('actions.sampleRatings', { ratings });
   }
-  await ui.checkpoint();
-  if (ratings.length) await ui.db('actions.sampleRatings', { ratings });
-  run.read += ratings.length;
-  run.unknown += ids.length - ratings.length;
-  ui.progress?.({ 'Ratings read': run.read, 'Songs without a clear rating': run.unknown });
-  return ratings.filter(item => item.rating === 'dislike').map(item => item.id);
+  summary.read += ratings.length;
+  summary.unknown += ids.length - ratings.length;
+  ui.progress?.({ 'Ratings read': summary.read, 'Songs without a clear rating': summary.unknown });
+  ui.record?.('Read ' + ratings.length + ' ratings. Kept the saved ratings for ' + (ids.length - ratings.length) + ' songs.');
+  const known = new Map(ratings.map(row => [row.id, row.rating]));
+  return ids.filter(id => known.has(id) ? known.get(id) === 'dislike' : run.savedDislikes.has(id));
 }
 
 export function ratingRun() {
-  return { excluded: new Set(), read: 0, unknown: 0, unavailable: false };
+  return { excluded: new Set(), savedDislikes: new Set(), unavailable: false };
 }
 
 // The prefix has been verified on Music. Leave those songs and all later
 // groups in place when drawing replacements for this group.
 export async function prepareBatch(ui, job, start, run) {
-  const summary = { requested: job.ids.length, disliked: 0, failedChecks: 0, rejected: 0, ...job.summary };
+  const summary = { requested: job.ids.length, disliked: 0, failedChecks: 0, rejected: 0,
+    read: 0, unknown: 0, replacements: 0, ...job.summary };
   let end = start, batch;
+  const replacements = new Set();
+  for (const id of job.dislikes || []) run.savedDislikes.add(id);
   do {
     batch = job.ids.slice(end, end + 50);
     end += batch.length;
+    ui.report('Preparing songs ' + (end - batch.length + 1) + ' through ' + end + ' of ' + summary.requested + ' requested.');
     let pending = batch;
     for (let pass = 0; ; pass++) {
-      const disliked = await readRatings(ui, pending, run);
+      const disliked = await readRatings(ui, pending, run, summary);
       summary.disliked += disliked.length;
-      for (const id of disliked) run.excluded.add(id);
+      for (const id of disliked) {
+        run.excluded.add(id);
+        ui.record?.('Skipped a disliked song (' + id + ').');
+      }
       const vacancies = batch.filter(id => run.excluded.has(id)).length;
       if (!vacancies) break;
       ui.progress?.({ 'Disliked songs skipped': summary.disliked });
@@ -117,29 +127,34 @@ export async function prepareBatch(ui, job, start, run) {
       const choices = await ui.db('actions.sampleReplacements', {
         ids: retained, rejected: [...run.excluded], count: pass === 3 ? 0 : vacancies, limit: summary.limit ?? summary.requested
       });
-      if (choices.highest > summary.limit && summary.highest <= summary.limit)
-        ui.warn?.('Random Songs raised the limit per artist to fill the playlist.',
-          { 'Requested limit per artist': summary.limit, 'Most songs by one artist': choices.highest });
       summary.highest = choices.highest;
+      ui.progress?.({ 'Most songs by one artist': choices.highest });
+      ui.record?.('Found ' + choices.ids.length + ' replacements for ' + vacancies + ' open places.');
       let next = 0;
       batch = batch.map(id => run.excluded.has(id) ? choices.ids[next++] : id).filter(Boolean);
       pending = [];
       for (const id of choices.ids) {
         if (job.checkPlayback) {
           await ui.checkpoint();
-          ui.report('Checking playback for a replacement song…');
+          ui.report('Checking playback for replacement ' + id + '…');
           const available = await playback(ui, id);
           if (!available) {
             run.excluded.add(id);
             if (available === null) summary.failedChecks++;
             else summary.rejected++;
+            ui.record?.(available === null ? 'No playback result. Skipped.' : 'Unavailable. Skipped.');
+            ui.progress?.({ 'Unavailable songs found during playback checks': summary.rejected,
+              'Playback checks without a result': summary.failedChecks });
             continue;
           }
         }
+        replacements.add(id);
         pending.push(id);
       }
       if (!choices.ids.length) break;
     }
   } while (!batch.length && end < job.ids.length);
+  summary.replacements += batch.filter(id => replacements.has(id)).length;
+  ui.progress?.({ 'Replacements': summary.replacements, 'Songs selected': job.ids.length - (end - start) + batch.length });
   return { batch, replacedCount: end - start, summary };
 }

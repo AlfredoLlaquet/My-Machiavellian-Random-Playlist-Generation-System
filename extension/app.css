@@ -122,6 +122,8 @@ body:has(#report-actions:not([hidden])) main{padding-bottom:min(52vh,340px)}
 .import-metrics dd{margin:2px 0 0;font-size:clamp(15px,1.8cqi,18px);font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .import-metrics:nth-of-type(2){background:#eff7f3;border-radius:8px;padding:10px;border:none;color:var(--teal)}
 .import-progress label{font-size:16px;margin-right:auto;font-weight:700}
+.import-metrics:has(>div:nth-child(3):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
+.import-metrics:has(>div:nth-child(4):last-child){grid-template-columns:repeat(4,minmax(0,1fr))}
 @container (max-width:820px){
   .import-progress .import-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
   .import-progress .import-metrics:last-of-type{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -130,4 +132,4 @@ body:has(#report-actions:not([hidden])) main{padding-bottom:min(52vh,340px)}
   .import-progress .import-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
   .import-progress .card{padding:14px}
 }
-#import-log{height:clamp(112px,23vh,310px);font:13px/1.6 ui-monospace,monospace;background:#f8faf8;white-space:pre;overflow:auto}
+.import-progress textarea{height:clamp(112px,23vh,310px);font:13px/1.6 ui-monospace,monospace;background:#f8faf8;white-space:pre;overflow:auto}

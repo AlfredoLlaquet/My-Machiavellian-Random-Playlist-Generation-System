@@ -314,11 +314,11 @@ test('Reading names, selecting playlists and declining a removal never cause a f
 });
 
 
-function mountPanel(ui) {
+function mountPanel(ui, unlocked = true) {
   const buttons = new Map(), checkboxes = [], controls = new Map();
   let render;
   const element = (tag,attrs,...children) => {
-    const node = {value:'',dataset:{},...attrs,children,
+    const node = {value:'',dataset:{}, isConnected:true, ...attrs,children,
       append(...added) {this.children.push(...added);},
       replaceChildren(...added) {this.children = added;}};
     if (tag === 'button') buttons.set(children[0],node);
@@ -328,11 +328,18 @@ function mountPanel(ui) {
   };
   Object.assign(ui,{
     el:element, section:()=>element('section'), active:()=>'collection', onRefresh:fn=>{render = fn;},
+    checkAccount:async () => {}, confirm:() => true,
     run:async (_,action)=>{await action(); await draw();}
   });
   async function draw() {buttons.clear(); await render();}
-  mountCollection(ui);
-  return {draw, buttons, controls, credits:checkboxes[0]};
+  const lock = mountCollection(ui);
+  const [permission, credits] = checkboxes;
+  function allow(value) {
+    permission.checked = value;
+    permission.onchange();
+  }
+  if (unlocked) allow(true);
+  return {draw, buttons, controls, credits, permission, checkboxes, allow, lock};
 }
 
 function numberedPlaylist(index) {
@@ -370,7 +377,7 @@ for (const includeAlbums of [true,false]) {
     for (const item of items.slice(322)) item.gridPlaylistRenderer.title = {simpleText:'Other music'};
     const requests = [], albumAttempts = new Map(), messages = [], warnings = [];
     let firstBatch, restarted = false;
-    const log = createReport('Collection','Refresh entire collection',{app:'4.0.0'});
+    const log = createReport('Collection','Refresh entire collection',{app:'5.0.0'});
     ui.progress = facts => log.progress(facts);
     ui.report = text => messages.push({text,warning:warnings.at(-1)});
     ui.warn = (message,facts,error,details,display) => {
@@ -548,7 +555,7 @@ test('A repeated library page and scattered failures leave only the unread playl
   const ids = Array.from({length:22},(_,index)=>'PL' + (index + 1));
   const failures = ['PL3','PL4','PL5','PL7','PL9','PL13','PL16','PL19','PL21'];
   const requests = [];
-  ui.confirm = async text => {assert.match(text,/End this refresh/); return true;};
+
   ui.post = async (_, {browseId}, options) => {
     requests.push(options?.continuation || browseId);
     if (options?.continuation) return {continuationContents:{gridContinuation:{items:[],continuations:more('next')}}};
@@ -565,7 +572,9 @@ test('A repeated library page and scattered failures leave only the unread playl
   assert.deepEqual(partial.incompleteList,{scanned:22,matched:22,retained:1});
   const panel = mountPanel(ui);
   await panel.draw();
+  ui.confirm = text => {assert.match(text,/End this refresh/); return true;};
   await panel.buttons.get('End refresh').onclick();
+  ui.confirm = text => {assert.match(text,/unread playlists/); return true;};
   const recovery = [];
   ui.post = async (_, {browseId}) => {recovery.push(browseId); return source(browseId.slice(2));};
   await panel.buttons.get('Read all unread playlists').onclick();

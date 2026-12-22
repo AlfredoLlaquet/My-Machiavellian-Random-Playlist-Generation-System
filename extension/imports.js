@@ -626,7 +626,7 @@ export function mountImports(application) {
   lookup.append(preferences);
   section.append(monitor.panel, draft, saved, controls, lookup);
   function runImport(action) {
-    ui.watchImport(monitor);
+    ui.watch(monitor);
     return action();
   }
   let generation = 0;

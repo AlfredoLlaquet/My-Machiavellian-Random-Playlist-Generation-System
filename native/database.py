@@ -747,7 +747,7 @@ class Database:
         if op == "collection.deleteBackup":
             return self.delete_backup(data)
         if op == "collection.restore":
-            return self.restore(data.get("name"))
+            return self.restore(data.get("name"), data.get("token"))
         with self._transaction():
             if op == "collection.status":
                 return self.status()
@@ -917,9 +917,15 @@ class Database:
             self.set("refresh", plan)
         self.db.execute("UPDATE album_work SET session=NULL")
 
-    def restore(self, name):
+    def restore(self, name, token=None):
         if not isinstance(name, str) or not BACKUP.fullmatch(name):
             raise ValueError("Choose a backup listed for this account.")
+        def check_copy():
+            with self.open_backups() as folder:
+                details = self.backup_details(folder, name)
+                if not details or (token is not None and token != details["token"]):
+                    raise ValueError("The chosen backup changed or is missing. Choose it again.")
+        check_copy()
         path = self.backups / name
         if not path.is_file() or path.is_symlink():
             raise ValueError("The chosen backup could not be found.")
@@ -944,6 +950,7 @@ class Database:
                         self._protect_edits(current)
                 finally:
                     self.db = current
+                check_copy()
                 self.backup(before_restore=True)
                 restored.backup(self.db)
         return self.status()

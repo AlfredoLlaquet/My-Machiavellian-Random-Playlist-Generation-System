@@ -43,21 +43,76 @@ export function importStatistics(job, start, active) {
   };
 }
 
-export function createImportProgress(el) {
+const displays = {
+  random: {
+    title: 'Random Songs', speed: 'Songs confirmed', rate: 'Songs confirmed per minute',
+    groups: [
+      ['Songs requested', 'Eligible songs', 'Songs selected', 'Requested limit per artist', 'Most songs by one artist', 'Artist limit passes'],
+      ['Songs confirmed', 'Songs awaiting a check', 'Songs still to add', 'Completed groups', 'Songs per completed group', 'Replacements'],
+      ['Ratings read', 'Songs without a clear rating', 'Disliked songs skipped', 'Unavailable songs found during playback checks',
+        'Playback checks without a result', 'Songs approved for playback']
+    ]
+  },
+  artists: {
+    title: 'List Artists', speed: 'Profiles checked', rate: 'Profiles checked per minute',
+    groups: [
+      ['Qualifying artists', 'Songs without an assigned artist', 'Songs with ambiguous artist names',
+        'Unread playlists', 'Playlists awaiting refresh', 'Hidden playlist entries'],
+      ['Profiles processed', 'Profiles remaining', 'Profiles checked', 'Existing subscriptions', 'New subscriptions', 'Artists without links'],
+      ['Failed profile checks', 'Failed subscription requests', 'Artist profiles awaiting a subscription check', 'Subscriptions confirmed on recheck', 'Subscriptions absent on recheck']
+    ]
+  },
+  duplicates: {
+    title: 'Delete Duplicates', speed: 'Repeated songs reviewed', rate: 'Groups reviewed per minute',
+    groups: [
+      ['Repeated songs found', 'Repeated songs reviewed', 'Groups remaining'],
+      ['Extra entries removed', 'Songs skipped by choice', 'Songs left incomplete', 'Removals awaiting a check']
+    ]
+  },
+  likes: {
+    title: 'Like Songs', speed: 'Songs liked', rate: 'Likes per minute',
+    groups: [
+      ['Playlists to check', 'Playlists finished', 'Playlists remaining'],
+      ['Songs liked', 'Entries passed over', 'Likes rejected', 'Likes to check']
+    ]
+  }
+};
+
+export function operationStatistics(tool, totals, initial, active) {
+  const {speed, groups} = displays[tool];
+  const result = {};
+  for (const name of groups.flat()) {
+    if (totals[name] != null) result[name] = count(totals[name]);
+  }
+  const completed = (totals[speed] ?? 0) - (initial?.[speed] ?? 0);
+  result.speed = active > 0 ? decimal(Math.max(0, completed) * 60000 / active) : '—';
+  if (tool === 'random' && totals['Completed groups'])
+    result['Songs per completed group'] = decimal(totals['Songs confirmed'] / totals['Completed groups']);
+  if (tool === 'random' && completed > 0 && active > 0 && totals['Songs still to add'] > 0)
+    result.estimate = duration(active * totals['Songs still to add'] / completed);
+  else if (tool === 'random') result.estimate = '—';
+  return result;
+}
+
+export function createImportProgress(el, tool = 'import') {
+  const display = displays[tool];
   const values = {};
   function metrics(labels) {
     return el('dl', {class:'import-metrics'}, Object.entries(labels).map(([key, title]) =>
       el('div', {}, el('dt', {}, title), values[key] = el('dd', {'data-count':key}, '—'))));
   }
   const state = el('strong');
-  const log = el('textarea', {id:'import-log', readonly:true, rows:8, spellcheck:'false', wrap:'off'});
+  const log = el('textarea', {id:tool + '-log', readonly:true, rows:8, spellcheck:'false', wrap:'off'});
   const notice = el('span', {role:'status'});
   const copy = el('button', {type:'button'}, 'Copy entire log');
   const follow = el('button', {type:'button'}, 'Pause scrolling');
   const total = el('small', {class:'muted'});
-  const panel = el('div', {class:'stack import-progress', hidden:true},
-    el('div', {class:'card stack'},
-      el('div', {class:'row'}, el('h2', {}, 'Add Songs progress'), state),
+  const figures = display ? [
+    ...display.groups.map(group => metrics(Object.fromEntries(group.map(name => [name, name])))),
+    metrics({elapsed:'Elapsed time', active:'Time running', speed:display.rate,
+      ...(tool === 'random' ? {estimate:'Estimated time left to add songs'} : {recovered:'Reads recovered'})}),
+    el('small', {class:'muted'}, 'Totals include saved work. Speeds use only this run and exclude pauses.')
+  ] : [
       metrics({requests:'Names and IDs checked', choices:'Choices needed', artists:'Artists processed',
         artistsLeft:'Artists left', releases:'Releases read / found', releasesLeft:'Known releases left'}),
       metrics({found:'Distinct songs found', existing:'Already in collection', added:'Songs added',
@@ -67,17 +122,22 @@ export function createImportProgress(el) {
       metrics({artistsPartial:'Incomplete artist catalogs', links:'Missing release links', missed:'Releases skipped',
         tracks:'Unreadable tracks'}),
       el('small', {class:'muted'}, 'Totals include saved work. More releases may turn up as artists are read. ' +
-        'Speeds exclude pauses and earlier runs. Percentages show the share of each type checked so far.')),
+        'Speeds exclude pauses and earlier runs. Percentages show the share of each type checked so far.')
+  ];
+  const panel = el('div', {class:'stack import-progress', hidden:true},
+    el('div', {class:'card stack'},
+      el('div', {class:'row'}, el('h2', {}, (display?.title || 'Add Songs') + ' progress'), state),
+      ...figures),
     el('div', {class:'card stack'},
       el('div', {class:'row'}, el('label', {for:log.id}, 'Operation log · local time'), follow, copy, notice),
       log, total));
   const time = new Intl.DateTimeFormat(undefined, {hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'});
-  let chunks, lines, pending, saved, following, timer, start, pausedAt, pausedTime, initial, job;
+  let ended, waiting, chunks, lines, pending, saved, following, timer, start, pausedAt, pausedTime, initial, job;
   function show() {
-    const now = performance.now();
+    const now = ended ?? performance.now();
     const active = (pausedAt ?? now) - start - pausedTime;
     const counters = {elapsed: duration(now - start), active: duration(active),
-      ...(job && importStatistics(job, initial, active))};
+      ...(display ? operationStatistics(tool, job, initial, active) : job && importStatistics(job, initial, active))};
     for (const [key, value] of Object.entries(counters)) {
       if (values[key].textContent !== value) values[key].textContent = value;
     }
@@ -125,17 +185,32 @@ export function createImportProgress(el) {
     begin(title) {
       chunks = [];
       lines = [];
-      initial = job = pausedAt = null;
+      initial = pausedAt = ended = null;
+      waiting = false;
+      job = display ? {} : null;
       saved = pausedTime = 0;
       start = performance.now();
       panel.hidden = false;
       state.textContent = 'Running';
       notice.textContent = log.value = '';
       for (const field of Object.values(values)) field.textContent = '—';
+      if (display) values[display.groups[0][0]].textContent = 'Counting…';
       timer = setInterval(show, 500);
       record(title);
       followLog(true);
       panel.scrollIntoView({block:'start'});
+    },
+    update(facts) {
+      if (!display) return;
+      if (Object.hasOwn(facts, display.speed)) initial ??= {...facts};
+      Object.assign(job, facts);
+    },
+    recovered() {
+      if (values.recovered && display) values.recovered.textContent = count(job.recovered = (job.recovered || 0) + 1);
+    },
+    wait(value) {
+      waiting = value;
+      if (pausedAt == null) state.textContent = waiting ? 'Waiting' : 'Running';
     },
     tally(value) {
       initial ??= value;
@@ -147,14 +222,15 @@ export function createImportProgress(el) {
         pausedTime += performance.now() - pausedAt;
         pausedAt = null;
       }
-      state.textContent = paused ? 'Paused' : 'Running';
+      state.textContent = paused ? 'Paused' : waiting ? 'Waiting' : 'Running';
       record(state.textContent);
       show();
     },
-    finish(error) {
+    finish(error, message) {
+      ended = performance.now();
       clearInterval(timer);
       state.textContent = error ? 'Stopped' : 'Run ended';
-      record(error?.canceled ? 'Canceled. Confirmed additions are saved.' : error?.message || 'Run ended.');
+      record(message || error?.message || 'Run ended.');
       show();
       timer = null;
     }

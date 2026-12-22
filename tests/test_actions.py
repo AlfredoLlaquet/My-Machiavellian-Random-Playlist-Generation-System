@@ -74,16 +74,13 @@ class Actions(unittest.TestCase):
         self.db.db.set_trace_callback(statements.append)
         for _ in range(10):
             result = self.action("draw", count=2, hundredths=1)
-            self.assertFalse(result["relaxed"])
             self.assertIn(video(5), result["ids"])
             self.assertEqual(result["highest"], 1)
         self.assertFalse(any("FROM entries" in s or "SELECT value FROM action_credits" in s for s in statements))
         result = self.action("draw", count=5, hundredths=100)
-        self.assertTrue(result["relaxed"])
-        self.assertEqual(result["highest"], 4)
-        self.assertEqual(set(result["ids"]), {video(i) for i in range(1, 6)})
-        with self.assertRaisesRegex(ValueError, "eligible"):
-            self.action("draw", count=6, hundredths=1)
+        self.assertEqual(result["highest"], 1)
+        self.assertEqual(len(result["ids"]), 2)
+        self.assertEqual(self.action("draw", count=6, hundredths=1)["eligible"], 5)
         self.refresh(SECOND, [song(8, C)])
         self.assertEqual(self.action("draw", count=6, hundredths=1)["eligible"], 6)
 
@@ -93,8 +90,8 @@ class Actions(unittest.TestCase):
         self.assertEqual(set(result["ids"]), {video(1), video(4)})
         result = self.action("draw", count=2, hundredths=10000, rejected=[video(2), video(3)])
         self.assertEqual(set(result["ids"]), {video(1), video(4)})
-        with self.assertRaisesRegex(ValueError, "Too few"):
-            self.action("draw", count=3, hundredths=10000, rejected=[video(1), video(2)])
+        short = self.action("draw", count=3, hundredths=10000, rejected=[video(1), video(2)])
+        self.assertEqual(set(short["ids"]), {video(3), video(4)})
         for kw in (dict(count=0), dict(count=5001), dict(hundredths=0), dict(hundredths=10001)):
             with self.assertRaises(ValueError):
                 self.action("draw", **{"count": 1, "hundredths": 100, **kw})
@@ -154,10 +151,10 @@ class Actions(unittest.TestCase):
             self.assertEqual(self.action("sampleReplacements", count=1, **options),
                              {"ids": [video(4)], "highest": 1})
         result = self.action("sampleReplacements", count=4, **options)
-        self.assertEqual(sorted(result["ids"]), [video(2), video(3), video(4)])
-        self.assertEqual(result["highest"], 2)
+        self.assertEqual(result["ids"], [video(4)])
+        self.assertEqual(result["highest"], 1)
         self.assertEqual(self.action("sampleReplacements", ids=[video(1), video(4)], rejected=[video(5)],
-                                     limit=1, count=2)["highest"], 2)
+                                     limit=1, count=2)["highest"], 1)
         self.assertEqual(self.action("sampleReplacements", ids=[], rejected=list(map(video, range(1, 6))),
                                      limit=1, count=2), {"ids": [], "highest": 0})
 
@@ -165,7 +162,7 @@ class Actions(unittest.TestCase):
         self.db.append("PL_1", [song(i) for i in range(65)])
         ids = list(map(video, range(60)))
         job = self.action("sampleStart", title="Mix", ids=ids, requested=61, firstCount=49,
-                          checkPlayback=True, limit=1, highest=1, disliked=1)
+                          checkPlayback=True, limit=60, highest=60, disliked=1)
         self.assertEqual(job["sent"], 49)
         self.assertTrue(job["checkPlayback"])
         batch = [video(61), *ids[2:50]]
@@ -183,7 +180,7 @@ class Actions(unittest.TestCase):
         retried = self.action("sample")
         self.assertEqual(retried["ids"], batch + ids[50:])
         self.assertEqual(retried["sent"], len(batch))
-        self.assertEqual(retried["summary"], dict(highest=3, limit=1, requested=61, disliked=3))
+        self.assertEqual(retried["summary"], dict(highest=59, limit=60, requested=61, disliked=3))
         self.assertFalse(retried.get("creationReady"))
 
     def test_replacements_preserve_confirmed_and_future_songs_across_restarts(self):

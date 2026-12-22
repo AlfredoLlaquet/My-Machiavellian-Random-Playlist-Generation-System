@@ -182,19 +182,15 @@ test('optional playback checks replace a rejected track while preserving artists
     checks.push(body.videoId);
     return { playabilityStatus: checks.length === 1 ? { status: 'ERROR', reason: 'Removed' } : { status: 'OK' } };
   };
-  const selection = await drawSongs(ui, { count: 2, percent: 0.01, checkPlayback: true });
+  const selection = await drawSongs(ui, { count: 2, percent: 100, checkPlayback: true });
   assert.equal(selection.rejected, 1);
-  assert.equal(selection.relaxed, true);
+  assert.equal(selection.highest, 2);
   assert.equal(selection.ids.includes(checks[0]), false);
   assert.equal(checks.length, 3);
   assert.equal(new Set(checks).size, 3);
   assert.equal((await ui.db('collection.status')).eligible, 3);
   assert.equal(ui.counts['Unavailable songs found during playback checks'], 1);
-  assert.deepEqual(ui.warnings, [{
-    message: 'Random Songs raised the limit per artist to fill the playlist.',
-    counts: { 'Requested limit per artist': 1, 'Most songs by one artist': 2 },
-    status: undefined
-  }]);
+  assert.deepEqual(ui.warnings, []);
 });
 
 test('listing is local, failed subscriptions resume without requesting confirmed artist pages', async t => {

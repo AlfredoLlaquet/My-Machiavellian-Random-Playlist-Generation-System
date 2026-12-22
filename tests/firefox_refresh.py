@@ -42,7 +42,13 @@ async function until(condition) {
 }
 async function run() {
   const start = FIRST_RUN ? "Refresh entire collection" : "Resume refresh";
-  await until(() => !get("#sections").hidden && button(start));
+  await until(() => !get("#sections").hidden && !get("#sections").inert);
+  const allow = [...document.querySelectorAll("#collection label")].find(node =>
+    node.textContent.includes("Allow changes to the collection")).querySelector("input");
+  if (allow.checked || button(start)) throw Error("Collection opened unlocked.");
+  allow.click();
+  window.confirm = text => text.includes("also read album credits");
+  await until(() => button(start));
   const message = get("#message");
   const notice = get("#running-warning");
   let sawSeparateWarning = false;

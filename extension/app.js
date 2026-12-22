@@ -22,6 +22,7 @@ function el(tag, attrs = {}, ...children) {
 }
 
 let active = 'collection', current, disconnected = false, updating = true;
+let collectionLock;
 let database, lastReport = '';
 const environment = {app:browser.runtime.getManifest().version};
 const navigation = document.querySelector('nav');
@@ -98,6 +99,7 @@ function warn(message, facts, reason, earlierDiscovery, privateMessage) {
   const display = privateMessage || message;
   current.monitor?.record(display);
   current.waiting = !!facts?.['Wait in seconds'];
+  current.monitor?.wait(current.waiting);
   notice.hidden = current.finishing || current.canceled || (current.waiting && current.paused);
   if (notice.textContent !== display) notice.textContent = display;
   // A refresh may run for hours. Save the first warning before reading further.
@@ -122,6 +124,7 @@ function error(reason) {
 function lost(reason) {
   if (disconnected) return;
   disconnected = true;
+  collectionLock?.reset();
   byId('stale').hidden = true;
   byId('start').hidden = false;
   byId('start-title').textContent = sections.hidden ? 'Could not open the collection' : 'The connection to the collection closed';
@@ -138,7 +141,9 @@ function lockControls() {
   const controls = document.querySelectorAll('nav button:enabled, #sections :is([data-run],input,select,textarea:not([readonly])):enabled');
   for (const control of controls) control.disabled = true;
   return () => {
-    if (!disconnected) for (const control of controls) control.disabled = false;
+    if (!disconnected) for (const control of controls)
+      if (!control.hasAttribute('data-protected')) control.disabled = false;
+    collectionLock?.sync();
   };
 }
 async function refresh() {
@@ -190,6 +195,7 @@ async function waitForMusic(ms) {
   finally {
     if (job?.waiting && current === job && notice.textContent === warning) {
       job.waiting = false;
+      job.monitor?.wait(false);
       notice.hidden = true;
     }
   }
@@ -199,7 +205,6 @@ function report(message) {
   if (current) {
     current.detail = message;
     current.monitor?.record(message);
-    if (current.monitor && !current.waiting) notice.hidden = true;
   }
   if (!current?.paused && !current?.canceled) show(message, current ? 'activity' : 'circle-check');
 }
@@ -207,17 +212,19 @@ function recoveryControl(job) {
   if (sections.hidden) return;
   if (active === 'imports') return [...byId(active).querySelectorAll('button.primary:enabled')]
     .find(button => button.textContent !== 'Add missing songs');
-  if (active !== 'collection') return;
+  if (active !== 'collection') return [...byId(active).querySelectorAll('button[data-run]')]
+    .find(button => button.getClientRects().length && /^(Finish saved playlist|Create saved playlist|Check this listening playlist|Resume liking songs|Keep first copies automatically|Check pending subscriptions|List artists)$/.test(button.textContent));
   const credits = byId(active).querySelector('[data-recovery=albums]:enabled');
   if (job.title === 'Read missing album credits') return credits;
   if (['Resume refresh','Refresh entire collection','Refresh selected playlists','Read all unread playlists'].includes(job.title))
-    return byId(active).querySelector('[data-recovery=refresh]:enabled') || credits;
+    return byId(active).querySelector('[data-recovery=refresh]') || credits;
 }
 function stopped() {
   const recovery = recoveryControl(current);
   const next = recovery?.matches('button') ? ' Choose ' + recovery.textContent + ' in ' + byId('page-title').textContent +
     ' to continue.' : '';
-  return 'Stopped. Completed changes stay in place.' + next;
+  const tool = tools.find(item => item[0] === active)[1];
+  return tool + ' stopped. Completed changes stay in place.' + next;
 }
 document.addEventListener('focusin', event => {
   if (current) current.returnFocus = byId('process').contains(event.target);
@@ -261,7 +268,14 @@ async function run(title, action) {
       } else show(result, failure ? 'triangle-alert' : 'circle-check');
     }
   } finally {
-    job.monitor?.finish(failure || stale || (disconnected && new Error('The local helper disconnected.')));
+    const problem = failure || stale || (disconnected && new Error('The local helper disconnected.'));
+    if (failure?.fatal) collectionLock?.reset();
+    if (job.monitor && failure && !failure.canceled && !disconnected && !stale) {
+      const recovery = recoveryControl(job);
+      if (recovery && !failure.message.includes(recovery.textContent))
+        show(failure.message + ' Review the saved results. Choose ' + recovery.textContent + ' to continue.', 'circle-x');
+    }
+    job.monitor?.finish(problem, byId('message').textContent);
     current = null;
     byId('reload-controls').disabled = sections.inert = false;
     byId('process').hidden = notice.hidden = true;
@@ -343,7 +357,13 @@ async function start() {
     environment.os = (await browser.runtime.getPlatformInfo()).os;
   } catch { /* A missing version never prevents a connection. */ }
   const music = await connectMusic(source, checkpoint, waitForMusic, (...args) => {
-    try { current?.log.music(...args); }
+    try {
+      current?.log.music(...args);
+      if (args[3] && args[5] && !args[6]) {
+        current?.monitor?.recovered();
+        current?.monitor?.record('YouTube Music answered the repeated read.');
+      }
+    }
     catch { /* Recording a reply must never change the result of a write. */ }
   }, warn);
   // Reconnect and browser reload both return to this history entry. Bind the
@@ -353,20 +373,27 @@ async function start() {
     throw new Error('YouTube Music is using a different account. Switch back to the original account in the Music tab, then choose Reconnect. To use another account, close this dashboard and open MMRPGS from that account’s Music tab.');
   history.replaceState({musicAccount:music.user}, '');
   const openHelper = () => browser.runtime.connectNative('org.thecrumbs.mmrpgs');
-  database = connectDatabase(openHelper(), music.user, lost, openHelper, warn);
+  database = connectDatabase(openHelper(), music.user, lost, openHelper, (...args) => {
+    collectionLock?.reset();
+    warn(...args);
+  });
   const db = (op, data) => {
     if (current && !current.finishing) current.log.database(op);
     return database(op, data);
   };
   const ui = {
     ...music, db, el, report, error, run, checkpoint, delay, warn,
-    watchImport(monitor) {
+    watch(monitor) {
       current.monitor = monitor;
       monitor.begin(current.title);
     },
-    progress:facts => current?.log.progress(facts),
+    progress(facts) {
+      current?.log.progress(facts);
+      current?.monitor?.update(facts);
+    },
+    record:message => current?.monitor?.record(message),
     discoveryDetails:reason => current?.log.discoveryDetails(reason),
-    active:() => active, section:byId, confirm:async text => window.confirm(text),
+    active:() => active, section:byId, confirm:text => window.confirm(text),
     onRefresh:update => refreshers.push(update), refreshPlaylist:(id,options) => refreshPlaylist(ui, id, options)
   };
   await db('collection.status');
@@ -385,7 +412,8 @@ async function start() {
     button.onclick = () => { if (active !== id) return loadPanel(id, label); };
     navigation.append(button);
   }
-  mountCollection(ui);
+  collectionLock = mountCollection(ui);
+  window.addEventListener('pageshow', collectionLock.reset);
   mountImports(ui);
   mountActions(ui);
   await refresh();

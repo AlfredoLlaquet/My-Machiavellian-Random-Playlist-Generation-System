@@ -355,6 +355,54 @@ export function mountCollection(ui) {
   const note = text => e('p',{class:'muted'},text);
   const button = (text, fn, style='') => e('button', {class:style,'data-run':true,
     type:'button',onclick:() => ui.run(text, fn)},text);
+  const allow = e('input', {type:'checkbox', autocomplete:'off'});
+  const protectedButtons = new Map();
+  let permitted = false;
+  function sync() {
+    for (const [control, available] of protectedButtons)
+      control.disabled = !permitted || !allow.checked || allow.disabled || !available();
+  }
+  function reset() {
+    permitted = allow.checked = false;
+    sync();
+  }
+  allow.onchange = () => {
+    permitted = allow.checked;
+    sync();
+  };
+  reset();
+
+  function target(snapshot) {
+    return JSON.stringify([snapshot.path, snapshot.refresh, snapshot.playlists, snapshot.albumWork,
+      snapshot.unresolved, snapshot.backupDetails]);
+  }
+  // Ask before starting a run. Dismissal must not redraw the panel, clear
+  // a selection, change the backup picker or touch the saved refresh.
+  function protectedButton(text, describe, action, style = '', available = () => true) {
+    const control = e('button', {class:style, type:'button', 'data-run':true,
+      'data-protected':true, disabled:true}, text);
+    protectedButtons.set(control, available);
+    control.onclick = () => {
+      if (!control.isConnected || control.disabled || !permitted || !allow.checked || !available()) return;
+      const before = target(status);
+      let question;
+      try { question = describe(); }
+      catch (error) { return ui.run(text, () => { throw error; }); }
+      if (ui.confirm(question) !== true) return;
+      return ui.run(text, async () => {
+        const latest = await ui.db('collection.status');
+        await ui.checkAccount();
+        await ui.checkpoint();
+        if (!permitted || !allow.checked || !control.isConnected || !available() ||
+            before !== target(latest) || question !== describe())
+          throw Error('The collection or selection changed. Review the current choices and confirm again.');
+        await action();
+      });
+    };
+    return control;
+  }
+  const albumChoice = include => include ? 'MMRPGS will also read album credits.' :
+    'MMRPGS will leave album credits for later.';
   const summary = e('div',{class:'stats'});
   const operations = card(), saved = e('div'), maintenance = e('div');
   const includeAlbums = e('input',{type:'checkbox',checked:true,'data-run':true});
@@ -394,21 +442,16 @@ export function mountCollection(ui) {
     if (result.rows.length) content.replaceChildren(e('div',{class:'scroll'},table),pages);
     else content.replaceChildren(note('No matching entries in the saved collection.'));
   }
-  async function read(mode, credits = includeAlbums.checked) {
-    if (mode === 'all' && status.usable && !await ui.confirm(
-      'Read every numbered playlist from YouTube Music again? This may take hours. ' +
-      'For a smaller change, you can refresh selected playlists instead.')) {
-      ui.report('Your saved collection is unchanged.');
-      return;
-    }
+  async function read(mode, credits = includeAlbums.checked, selected = [...selections]) {
     operations.replaceChildren(e('h2',{},'Refresh in progress'),
       note('Keep the dashboard and the Music tab open. Pause waits for current requests to finish. Cancel keeps your saved work.'));
-    await refreshCollection(ui, mode, [...selections], credits);
+    await refreshCollection(ui, mode, selected, credits);
     selections.clear();
     offset = 0;
   }
   function addressControls() {
-    return row(address,button('Add an existing playlist by URL',async()=>{
+    return row(address,protectedButton('Add an existing playlist by URL',
+      () => 'Read playlist ' + playlistId(address.value) + ' from YouTube Music and save it in this collection?', async()=>{
       await ui.refreshPlaylist(playlistId(address.value)); address.value='';
     }));
   }
@@ -420,13 +463,18 @@ export function mountCollection(ui) {
       return;
     }
     const buttons = row(
-      button('Refresh selected playlists',()=>read('selected'),'primary'),
-      button('Refresh playlist list only',()=>read('list')));
+      protectedButton('Refresh selected playlists', () =>
+        'Update ' + format(selections.size) + (selections.size === 1 ? ' saved playlist?' : ' saved playlists?') +
+          '\n\n' + [...selections].map(id => names.get(id)).join('\n'),
+        () => read('selected'), 'primary', () => selections.size > 0),
+      protectedButton('Refresh playlist list only', () =>
+        'Update playlist names and membership? This can change which playlists appear in your saved collection.',
+        () => read('list')));
     const boxes = e('div',{class:'picker'});
     const filter = e('input',{type:'search',placeholder:'Filter by playlist name','aria-label':'Filter playlist names'});
     const counter = note('');
     const review = new Set(status.reviewPlaylists);
-    function count() {counter.textContent = format(selections.size) + ' selected';}
+    function count() {counter.textContent = format(selections.size) + ' selected'; sync();}
     function draw() {
       const query = filter.value.trim().toLowerCase();
       boxes.replaceChildren();
@@ -445,9 +493,9 @@ export function mountCollection(ui) {
     draw();
     saved.replaceChildren(card(e('h2',{},'Collection playlists'),
       note('Refreshing only the list updates playlist names and membership. Read newly discovered playlists separately.'),
-      row(filter, counter, unread.length ? button('Read all unread playlists',()=>{
-        selections.clear(); unread.forEach(p=>selections.add(p.id)); return read('selected');
-      }) : null),boxes,buttons,addressControls()));
+      row(filter, counter, unread.length ? protectedButton('Read all unread playlists',
+        () => 'Read and save ' + format(unread.length) + (unread.length === 1 ? ' unread playlist?' : ' unread playlists?'),
+        () => read('selected', false, unread.map(p => p.id))) : null),boxes,buttons,addressControls()));
   }
   function showBackups() {
     const labels = {manual:'Back up now', upgrade:'Before a database upgrade', restore:'Before a restore'};
@@ -468,15 +516,13 @@ export function mountCollection(ui) {
       row(button('Back up now', async()=>{
         const result = await ui.db('collection.backup');
         ui.report('Backup saved to ' + result.path);
-      }), status.backups.length ? selector : null, status.backups.length ? button('Restore backup',async()=>{
+      }), status.backups.length ? selector : null, status.backups.length ? protectedButton('Restore backup',
+        () => 'Restore ' + selector.value + '?\n' + describe(selector.value) +
+          '\n\nMMRPGS will make a safety copy first, then replace the local collection, choices and unfinished work. ' +
+          'Restoring changes only this computer. It cannot undo edits on YouTube Music.', async () => {
         const name = selector.value;
-        if (!await ui.confirm('Replace your local database with ' + describe(name) + ' (' + name +
-          ')? MMRPGS will first back up the current database. ' +
-          'Changes made on YouTube Music since that backup will remain. Review saved jobs before resuming them.')) {
-          ui.report('Your saved collection is unchanged.');
-          return;
-        }
-        await ui.db('collection.restore',{name});
+        await ui.db('collection.restore', {name, token:status.backupDetails[name].token});
+        reset();
         location.reload();
       },'danger') : null, status.backups.length ? button('Delete backup',async()=>{
         const name = selector.value;
@@ -505,7 +551,11 @@ export function mountCollection(ui) {
       operations.append(e('details',{},e('summary',{},'Which playlists are unfinished?'),list));
     }
     let choice;
-    const resume = button('Resume refresh',()=>read('resume',choice ? choice.value === 'yes' : plan.includeAlbums),'primary');
+    const credits = () => choice ? choice.value === 'yes' : plan.includeAlbums;
+    const resume = protectedButton('Resume refresh', () =>
+      'Continue the saved refresh? ' + playlistSummary({...plan, done:plan.total - remaining}) +
+        (['all','partial'].includes(plan.mode) ? ' ' + albumChoice(credits()) : ''),
+      () => read('resume', credits()), 'primary', () => !choice || Boolean(choice.value));
     resume.dataset.recovery = 'refresh';
     if (['all','partial'].includes(plan.mode)) {
       if (plan.includeAlbums == null) {
@@ -513,8 +563,7 @@ export function mountCollection(ui) {
           e('option',{value:''},'Choose before resuming'),
           e('option',{value:'yes'},'Read album credits for List Artists'),
           e('option',{value:'no'},'Leave album credits for later'));
-        resume.disabled = true;
-        choice.onchange = () => {resume.disabled = !choice.value;};
+        choice.onchange = sync;
         operations.append(note('The previous version did not save your album choice. Reading credits can take hours.'),choice);
       } else {
         operations.append(note(plan.includeAlbums ?
@@ -529,10 +578,11 @@ export function mountCollection(ui) {
       } else ui.report('Your unfinished refresh is still available.');
     },'danger')), note('Resume refresh continues the saved request without rereading completed playlists. End refresh clears the request and keeps the saved playlists.'));
   }
-  section.append(summary, operations, saved, maintenance, browse);
+  section.append(e('label',{},allow,' Allow changes to the collection'), summary, operations, saved, maintenance, browse);
   ui.onRefresh(async () => {
     if (ui.active() !== 'collection') return;
     status = await ui.db('collection.status');
+    protectedButtons.clear();
     names = playlistNames(status.playlists);
     const previous = playlist.value;
     playlist.replaceChildren(e('option',{value:''},'All playlists'),
@@ -548,7 +598,9 @@ export function mountCollection(ui) {
       note(status.usable ? 'MMRPGS uses your saved songs. Refresh only to bring in changes made elsewhere.' :
         'Refresh entire collection reads your numbered YouTube Music playlists and saves each one on this computer. You can stop and finish later.'),
       e('label',{},includeAlbums,' Read album credits for List Artists. This can take hours. MMRPGS will read the credits it can even if some playlists need another try. You can also read them later.'),
-      row(button('Refresh entire collection',()=>read('all'),'primary')));
+      row(protectedButton('Refresh entire collection', () =>
+        'Read all numbered playlists from YouTube Music? This can take hours. ' + albumChoice(includeAlbums.checked),
+        () => read('all'),'primary')));
     const unread = status.playlists.filter(p => !p.complete).length;
     if (unread) operations.append(note(format(unread) + (unread === 1 ? ' playlist has' : ' playlists have') +
       ' no saved songs yet. Counts and searches use the playlists already read. ' +
@@ -568,7 +620,9 @@ export function mountCollection(ui) {
     if (status.hidden) operations.append(note('YouTube Music counted ' + format(status.hidden) + ' entries it did not display. They still occupy playlist space.'));
     const credits = Math.max(status.unresolved, status.albumWork?.remaining || 0);
     if (credits) {
-      const readCredits = button('Read missing album credits',()=>resolveAlbums(ui));
+      const readCredits = protectedButton('Read missing album credits', () =>
+        'Read and save missing album credits? These credits can change the totals in List Artists.',
+        () => resolveAlbums(ui));
       readCredits.dataset.recovery = 'albums';
       operations.append(row(readCredits, note(format(credits) +
         (credits === 1 ? ' album awaits' : ' albums await') + ' a credit check for List Artists. This reads no playlists.')));
@@ -582,5 +636,7 @@ export function mountCollection(ui) {
     browse.hidden = !status.entries;
     if (!browse.hidden && !justSearched) await showRows();
     justSearched = false;
+    sync();
   });
+  return {reset, sync};
 }

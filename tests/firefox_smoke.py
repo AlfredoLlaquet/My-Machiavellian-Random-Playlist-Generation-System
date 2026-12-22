@@ -228,7 +228,18 @@ def make_test_extension(home, site, first, scenario=None):
               if (!get("#process").hidden && !notice.hidden && notice.textContent.includes("next page"))
                 warnedWhileReading = true;
             }).observe(notice, {childList:true});
-            get("#collection button.primary").click();
+            const allow = [...document.querySelectorAll("#collection label")].find(node =>
+              node.textContent.includes("Allow changes to the collection")).querySelector("input");
+            const refresh = get("#collection button.primary");
+            if (allow.checked || !refresh.disabled) throw Error("Refresh started unlocked.");
+            allow.click();
+            const confirm = window.confirm;
+            let asked = 0;
+            window.confirm = text => ++asked === 2 && text.includes("all numbered playlists") && text.includes("also read album credits");
+            refresh.click();
+            if (asked !== 1 || !get("#process").hidden || refresh.disabled) throw Error("Dismissed refresh started.");
+            refresh.click();
+            window.confirm = confirm;
           }
           await until(() => get("#process").hidden && !get("#sections").inert &&
             get("#collection table")?.textContent.includes("Test song"));
@@ -274,6 +285,10 @@ def make_test_extension(home, site, first, scenario=None):
             URL.createObjectURL = makeURL;
             if (!downloaded || await contents !== expected || copied !== expected)
               throw Error("The shared report differs from the preview.");
+            const allow = [...document.querySelectorAll("#collection label")].find(node =>
+              node.textContent.includes("Allow changes to the collection")).querySelector("input");
+            if (!allow.checked) throw Error("The permission choice changed during the run.");
+            allow.click();
             const originalConfirm = window.confirm;
             let prompt;
             window.confirm = text => {prompt = text; return false;};
@@ -348,9 +363,26 @@ def make_test_extension(home, site, first, scenario=None):
             button("Start liking songs").click();
             await until(() => get("#message").textContent.includes("1 song liked"));
             await visit("random", "Create playlist");
-            get("#random input[type=number]").value = "2";
+            const [size, percent] = document.querySelectorAll("#random input[type=number]");
+            const hint = () => get("#random output").textContent;
+            if (size.valueAsNumber !== 2000 || percent.valueAsNumber !== 0.15 ||
+                get("#random input[type=checkbox]").checked || !hint().includes("Up to 3 songs"))
+              throw Error("The default artist maximum was wrong.");
+            percent.value = "0.10";
+            percent.dispatchEvent(new Event("input"));
+            if (!hint().includes("Up to 2 songs")) throw Error("The percentage did not update the limit.");
+            size.value = "2";
+            size.dispatchEvent(new Event("input"));
+            if (!hint().includes("Up to 1 song")) throw Error("The song count did not update the limit.");
+            percent.value = "100";
+            percent.dispatchEvent(new Event("input"));
             button("Create playlist").click();
             await until(() => get("#process").hidden && get("#message").textContent.includes("Created"));
+            for (const [label, expected] of [["Songs confirmed","2"], ["Replacements","1"],
+                ["Disliked songs skipped","1"], ["Songs awaiting a check","0"], ["Songs per completed group","2"]]) {
+              if (get('#random [data-count="' + label + '"]').textContent !== expected) throw Error("Wrong " + label);
+            }
+            if (!get("#random-log").value.includes("Verified 2 of 2")) throw Error("Missing final verification.");
           }
         }
         const report = body => fetch("TEST_SITE/result", {method:"POST", body});

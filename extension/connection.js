@@ -26,7 +26,7 @@ const repeatable = new Set([
 ]);
 
 export function connectDatabase(port, account, lost, reopen, notify) {
-  const version = globalThis.browser?.runtime?.getManifest?.().version ?? '4.0.0';
+  const version = globalThis.browser?.runtime?.getManifest?.().version ?? '5.0.0';
   let sequence = 0, closed = false, opening, expected, reconnected = false;
   const waiting = new Map();
 
@@ -319,7 +319,12 @@ export async function connectMusic(tabId, checkpoint, delay, observe, notify, cl
       if (!active && (stopped || !nextRequest)) { stopped = null; waits = 0; }
     }
   }
-  return {user:account, post, like:async videoId => {
+  async function checkAccount() {
+    const current = (await send({type:'connect'})).result?.account;
+    if (current !== account)
+      throw Object.assign(new Error('The Music account changed. Switch back to the original account and reopen MMRPGS.'), {fatal:true});
+  }
+  return {user:account, post, checkAccount, like:async videoId => {
     const response = await post('like/like', {target:{videoId}}, {write:true});
     if (response?.status === 'STATUS_FAILED' && !hasErrorAlert(response.alerts))
       throw Object.assign(new Error('YouTube Music rejected this Like.'), {definite:true});

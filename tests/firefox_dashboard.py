@@ -93,8 +93,18 @@ async function run() {
     return;
   }
   await until(() => idle() && !get("#sections").hidden, "the saved collection");
+  const checkbox = label => [...document.querySelectorAll("#collection label")].find(node =>
+    node.textContent.trim().startsWith(label)).querySelector("input");
+  const allow = checkbox("Allow changes to the collection");
+  check(!allow.checked && !button("Refresh entire collection") && !button("Resume refresh") &&
+    button("Back up now"), "The collection did not start locked");
+  allow.focus();
+  await key("Space");
+  check(allow.checked && idle(), "Space did not unlock the collection");
   if (!phase) {
-    const option = get("#collection input[type=checkbox]");
+    const option = checkbox("Read album credits");
+    check(option.checked && button("Refresh entire collection"), "Changing permission started work or changed album credits");
+    window.confirm = text => text.includes("leave album credits for later");
     option.focus();
     await key("Space");
     await key("Tab");
@@ -124,6 +134,7 @@ async function run() {
   }
 
   check(phase === "restored" && button("Resume refresh"), "The original account lost its saved refresh");
+  window.confirm = text => text.includes("leave album credits for later");
   button("Resume refresh").focus();
   await key("Enter");
   await until(() => /playlist 2 of 2/i.test(message()), "the remaining playlist");
@@ -133,6 +144,8 @@ async function run() {
   check(document.activeElement === get("#latest-report"), "Background work took the focus");
   check(message().includes("2 of 2") && !message().includes("Waiting") && button("Read missing album credits"),
     "Stale completion or lost album choice");
+  allow.click();
+  check(!allow.checked && !button("Read missing album credits") && button("Search"), "Relocking failed");
   await showMusic();
   const filter = get("select[aria-label='Filter by playlist']");
   check(filter.options.length === 3 && filter.options[1].text !== filter.options[2].text, "Identical playlist names");
@@ -151,6 +164,8 @@ async function run() {
   filter.dispatchEvent(new Event("change"));
   await until(() => idle() && get("#collection").textContent.includes("No matching entries"), "a playlist filter");
 
+  allow.click();
+  window.confirm = text => text.includes("totals in List Artists");
   await post("allow-credits");
   button("Read missing album credits").click();
   await until(() => idle() && message().includes("Saved credits"), "the explicitly requested album");

@@ -69,18 +69,32 @@ def credit_id(artist):
     return value[4:] if value.startswith("MPLAUC") else value
 
 
-def update_quotas(connection):
-    """Match the bookmarklet's conservative quota across aliases and namesakes."""
-    if not connection.execute("SELECT 1 FROM action_dirty").fetchone():
-        return
-    parents = {}
+class ArtistGroups:
+    """Connect aliases through either a shared name or a shared channel."""
 
-    def root(key):
-        parents.setdefault(key, key)
-        while parents[key] != key:
-            parents[key] = parents[parents[key]]
-            key = parents[key]
+    def __init__(self):
+        self.parents = {}
+
+    def root(self, key):
+        while key in self.parents and self.parents[key] != key:
+            self.parents[key] = self.parents.get(self.parents[key], self.parents[key])
+            key = self.parents[key]
         return key
+
+    def link(self, first, second):
+        self.parents[self.root(first)] = self.root(second)
+        self.parents.setdefault(second, second)
+
+
+def update_quotas(db):
+    """Keep the alias dictionary once per catalog, not once per credit."""
+    connection = db.db
+    revision = db.get("actions.quotaRevision")
+    if revision and not connection.execute("SELECT 1 FROM action_dirty").fetchone():
+        if getattr(db, "quota_revision", None) != revision:
+            cache_aliases(db, revision, db.get("actions.aliases"))
+        return
+    groups = ArtistGroups()
 
     # Iterate distinct credit combinations only. Two appearances of an artist
     # under two different spellings can connect several shared credits.
@@ -93,17 +107,53 @@ def update_quotas(connection):
             name = clean(artist["name"]).lower()
             channel = credit_id(artist)
             if name and channel:
-                parents[root("id:" + channel)] = root("name:" + name)
+                groups.link("id:" + channel, "name:" + name)
+
+    # Keep every spelling and channel in the same group. A saved selection
+    # must still recognize an alias after its source playlist disappears.
+    aliases = defaultdict(list)
+    for key in groups.parents:
+        aliases[groups.root(key)].append(key)
 
     def totals():
-        keys = {}
         for value, artists in combinations():
-            distinct = {root("name:" + clean(a["name"]).lower()) for a in artists if clean(a["name"])}
-            numbers = [keys.setdefault(group, len(keys)) for group in distinct]
-            yield json.dumps(numbers), value
+            distinct = {groups.root("name:" + clean(a["name"]).lower()) for a in artists if clean(a["name"])}
+            yield json.dumps(sorted(distinct)), value
 
     connection.executemany("UPDATE action_credits SET groups=? WHERE value=?", totals())
     connection.execute("DELETE FROM action_dirty")
+    revision = secrets.token_hex(12)
+    db.set("actions.quotaRevision", revision)
+    db.set("actions.aliases", aliases)
+    cache_aliases(db, revision, aliases)
+
+
+def cache_aliases(db, revision, aliases):
+    db.quota_revision = revision
+    db.aliases = aliases
+    db.artist_roots = {key: root for root, keys in aliases.items() for key in keys}
+
+
+def selection_groups(db, saved):
+    # A refresh can remove a link or reveal a new one. Connect the original
+    # identities to today's groups without changing the catalog for later draws.
+    groups = ArtistGroups()
+    for artist, keys in saved.items():
+        for key in keys:
+            groups.link(db.artist_roots.get(key, key), artist)
+    return groups
+
+
+def remember_aliases(db, groups, used, previous):
+    aliases = defaultdict(set)
+    for artist in used:
+        aliases[artist].update(db.aliases.get(artist, [artist]))
+    for artist in groups.parents:
+        root = groups.root(artist)
+        if root in used:
+            aliases[root].update(db.aliases.get(artist, [artist]))
+            aliases[root].update(previous.get(artist, []))
+    return {artist: sorted(keys) for artist, keys in aliases.items()}
 
 
 def slots(size):
@@ -171,6 +221,7 @@ def draw(db, data):
     preferred = dict.fromkeys(data.get("preferred", []))
     if len(preferred) > count or not all(map(valid_video, excluded | preferred.keys())):
         raise ValueError("The previous playback results are invalid.")
+    db.draw_aliases = {}
     return select_songs(db, count, limit, excluded, preferred)
 
 
@@ -185,6 +236,40 @@ def sample_ratings(db, data):
             raise ValueError("The song ratings are incomplete or repeated. No ratings were saved.")
         ratings[row["id"]] = row["rating"]
     db.save_ratings(ratings)
+
+
+def selection_credits(db, ids, saved, groups):
+    """Reuse the original credits for retained songs. Read only new candidates."""
+    credits = {v: saved[v] for v in ids if v in saved}
+    missing = [v for v in ids if v not in saved]
+    for start in range(0, len(missing), 400):
+        batch = missing[start:start + 400]
+        for video, value in db.db.execute(f"""SELECT s.id,a.groups FROM songs s
+                JOIN action_credits a ON a.value=s.artists
+                WHERE s.id IN ({','.join('?' * len(batch))})""", batch):
+            credits[video] = json.loads(value)
+    if len(credits) != len(ids) or not all(credits.values()):
+        raise ValueError("The selection has a repeated song or missing artist credits. No songs were added.")
+    return {video: sorted({groups.root(artist) for artist in artists}) for video, artists in credits.items()}
+
+
+def artist_counts(credits):
+    return Counter(artist for artists in credits.values() for artist in artists)
+
+
+def verify_selection(db, job):
+    summary = job["summary"]
+    update_quotas(db)
+    previous = job.get("aliases", getattr(db, "draw_aliases", {}))
+    groups = selection_groups(db, previous)
+    credits = selection_credits(db, job["ids"], job.get("credits", {}), groups)
+    totals = artist_counts(credits)
+    highest = max(totals.values(), default=0)
+    if highest > summary["limit"]:
+        raise ValueError("The revised selection exceeds the saved artist limit. No songs were added.")
+    summary["highest"] = highest
+    job["credits"] = credits
+    job["aliases"] = remember_aliases(db, groups, totals, previous)
 
 
 def sample_replacements(db, data):
@@ -205,19 +290,13 @@ def sample_replacements(db, data):
 
 def select_songs(db, count, limit, excluded, preferred, retained=None):
     size = db.db.execute("SELECT coalesce(max(slot),0) FROM pool").fetchone()[0]
-    if retained is None and size < count:
-        raise ValueError(f"Only {size:,} distinct eligible songs are available. Nothing was created.")
-    update_quotas(db.db)
-    # A replacement must respect the artists on both sides of the gap,
-    # including songs already sent and songs reserved for a later batch.
+    update_quotas(db)
     fixed = Counter()
+    saved = db.get("actions.sample") if retained is not None else None
+    previous = (saved or {}).get("aliases", getattr(db, "draw_aliases", {}))
+    links = selection_groups(db, previous)
     if retained:
-        for start in range(0, len(retained), 400):
-            batch = retained[start:start + 400]
-            for groups, in db.db.execute(f"""SELECT a.groups FROM songs s
-                    JOIN action_credits a ON a.value=s.artists
-                    WHERE s.id IN ({','.join('?' * len(batch))})""", batch):
-                fixed.update(json.loads(groups))
+        fixed = artist_counts(selection_credits(db, retained, (saved or {}).get("credits", {}), links))
     if not count:
         return dict(ids=[], highest=max(fixed.values(), default=0))
     best, extras = [], []
@@ -235,10 +314,11 @@ def select_songs(db, count, limit, excluded, preferred, retained=None):
         for video, groups in candidates(db.db, size, preferred):
             if video in excluded or not groups:
                 continue
+            groups = {links.root(key) for key in groups}
             collaborations |= len(groups) > 1
             if any(totals[key] >= limit for key in groups):
-                # If no pass satisfies the quota, the randomized rejected
-                # songs from the best pass can fill its remaining places.
+                # The last attempt gives solo recordings a head start.
+                # Every attempt enforces the same maximum.
                 if len(deferred) < count:
                     deferred.append((video, groups))
                 continue
@@ -246,23 +326,17 @@ def select_songs(db, count, limit, excluded, preferred, retained=None):
             selected.append((video, groups))
             if len(selected) == count:
                 break
-        if len(selected) + len(deferred) < count:
-            if retained is None:
-                raise ValueError("Too few eligible songs remain. No playlist was created.")
-            # Use every remaining replacement, even if the playlist will be short.
-            best, extras = selected, deferred
-            break
         if attempt == 1 or len(selected) > len(best):
             best, extras = selected, deferred
         if len(best) == count or not collaborations:
             break
 
-    relaxed = len(best) < count
-    best.extend(extras[:count - len(best)])
     random.shuffle(best)
     fixed.update(k for _, groups in best for k in groups)
+    if not saved:
+        db.draw_aliases = remember_aliases(db, links, fixed, previous)
     return dict(ids=[video for video, _ in best], limit=limit, highest=max(fixed.values(), default=0),
-                relaxed=relaxed, passes=attempt, eligible=size)
+                passes=attempt, eligible=size)
 
 
 def check_sample_destination(db, job, destination):
@@ -276,7 +350,7 @@ def check_sample_destination(db, job, destination):
         raise ValueError("The listening playlist destination is unsafe. No additions were made.")
 
 
-def sample_job(db, overview=False):
+def sample_job(db, overview=False, *, internal=False):
     from database import PLAYLIST_ID
 
     job = db.get("actions.sample")
@@ -309,6 +383,9 @@ def sample_job(db, overview=False):
                 # the listening playlist has since joined the collection.
                 return dict(key=job["key"], title=job["title"], unsafe=True)
             raise
+    if not internal:
+        job.pop("credits", None)
+        job.pop("aliases", None)
     return job
 
 
@@ -342,16 +419,28 @@ def start_sample(db, data):
         db.db.execute("SELECT 1 FROM pool WHERE video=?", (v,)).fetchone() for v in data["ids"]
     ):
         raise ValueError("An ineligible song was selected. Draw a new selection.")
-    summary = {k: data[k] for k in ("limit", "highest", "eligible", "rejected", "failedChecks", "disliked", "requested")
+    summary = {k: data[k] for k in ("limit", "highest", "eligible", "rejected", "failedChecks", "disliked",
+                                    "requested", "hundredths", "read", "unknown", "replacements")
                if type(data.get(k)) is int and data[k] >= 0}
     summary.setdefault("requested", len(data["ids"]))
     summary.setdefault("disliked", 0)
     maximum = min(len(data["ids"]), 50)
     sent = integer(data.get("firstCount", maximum), maximum)
-    db.set("actions.sample", dict(key=secrets.token_hex(12), title=title, ids=data["ids"],
+    job = dict(key=secrets.token_hex(12), title=title, ids=data["ids"],
                                   sources=[p["id"] for p in db.playlists()], destination=None,
                                   confirmed=0, sent=sent, sequence=0, summary=summary,
-                                  checkPlayback=data.get("checkPlayback") is True))
+                                  checkPlayback=data.get("checkPlayback") is True)
+    requested = integer(summary["requested"], 5000)
+    if requested < len(job["ids"]):
+        raise ValueError("The selection exceeds the number requested.")
+    if "hundredths" in summary:
+        percent = integer(summary["hundredths"], 10000)
+        summary["limit"] = max(1, (requested * percent + 5000) // 10000)
+    if "limit" in summary:
+        integer(summary["limit"], 5000)
+        verify_selection(db, job)
+    db.set("actions.sample", job)
+    db.draw_aliases = {}
     return sample_job(db)
 
 
@@ -373,12 +462,12 @@ def reserve_sample_batch(db, job, data):
     job["ids"][start:start + replaced] = batch
     job["sent"] = start + len(batch)
     summary = data.get("summary", {})
-    job.setdefault("summary", {}).update({k: summary[k] for k in ("highest", "disliked", "failedChecks", "rejected")
+    job.setdefault("summary", {}).update({k: summary[k] for k in ("highest", "disliked", "failedChecks", "rejected", "read", "unknown", "replacements")
                                           if type(summary.get(k)) is int and summary[k] >= 0})
 
 
 def advance_sample(db, data):
-    job = sample_job(db)
+    job = sample_job(db, internal=True)
     if (not job or job["key"] != data["key"] or
             data.get("sequence", job["sequence"]) != job["sequence"]):
         raise ValueError("The saved listening playlist changed.")
@@ -398,13 +487,14 @@ def advance_sample(db, data):
         else:
             check_sample_destination(db, job, data.get("destination"))
             if data.get("inspect"):
-                return job
+                return sample_job(db)
             if "checked" in data:
                 prefix = data["checked"]
                 if (not isinstance(prefix, list) or not 1 <= len(prefix) <= job["sent"]
                         or prefix != job["ids"][:len(prefix)]):
                     raise ValueError("The listening playlist differs from the saved selection.")
-                job["confirmed"] = len(prefix)
+                job["sent"] = job["confirmed"] = len(prefix)
+                job.setdefault("summary", {})["groups"] = 1
             # A new playlist ID proves creation. Only a read can establish
             # which of the first songs made it into that playlist.
             job["destination"] = data["destination"]
@@ -416,14 +506,22 @@ def advance_sample(db, data):
             raise ValueError("The new playlist has an unexpected number of songs. Additions stopped.")
         if data.get("acknowledged") and confirmed != job["sent"]:
             raise ValueError("The addition does not match the saved batch.")
+        if confirmed > job["confirmed"]:
+            summary = job.setdefault("summary", {})
+            summary["groups"] = summary.get("groups", 0) + 1
         job["confirmed"] = confirmed
         if "batch" in data:
             reserve_sample_batch(db, job, data)
         else:
-            job["sent"] = confirmed if data.get("acknowledged") else min(len(job["ids"]), confirmed + 50)
+            job["sent"] = confirmed if data.get("acknowledged") or data.get("refused") or data.get("verified") else min(len(job["ids"]), confirmed + 50)
         if data.get("complete") and confirmed == len(job["ids"]):
             db.set("actions.sample", None)
             return
+    if "batch" in data and "credits" in job:
+        if set(job["ids"]) != job["credits"].keys() or len(job["ids"]) != len(job["credits"]):
+            verify_selection(db, job)
+        else:
+            job["summary"]["highest"] = max(artist_counts(job["credits"]).values())
     job["sequence"] += 1
     db.set("actions.sample", job)
     return sample_job(db)
@@ -1010,17 +1108,29 @@ def next_like(db, data):
                             AND other.playlist IN (SELECT value FROM json_each(?)))"""
                 values.append(json.dumps(review))
             row = db.db.execute(query + " ORDER BY e.position LIMIT 1", values).fetchone()
+            # Positions can have gaps after duplicate removal. Count only
+            # the intervening entries, and never count them again on resume.
+            if not row or row["position"] > job["position"] + 1:
+                passed = db.db.execute("""SELECT count(*) FROM entries
+                    WHERE playlist=? AND position>? AND position<?""",
+                    (playlist, job["position"], row["position"] if row else 2**63 - 1)).fetchone()[0]
+                job["passed"] = job.get("passed", 0) + passed
             if row:
+                job["position"] = row["position"] - 1
                 reserve_like(db, job, playlist, row)
                 job["change"] = saved["change"]
                 db.set("actions.likes", job)
                 return dict(index=job["index"], total=len(job["order"]), liked=job["liked"], skipped=job["skipped"],
+                            passed=job.get("passed", 0),
                             playlist=playlist, playlistTitle=saved["title"], token=job["pending"], **dict(row))
         job["position"] = 0
         job["index"] += 1
         job.pop("revision", None)
     db.set("actions.likes", job)
-    return dict(done=True, liked=job["liked"], skipped=job["skipped"])
+    result = dict(done=True, liked=job["liked"], skipped=job["skipped"])
+    if data.get("progress"):
+        result.update(passed=job.get("passed", 0), total=len(job["order"]), index=job["index"])
+    return result
 
 
 def record_like(db, data):
@@ -1082,7 +1192,14 @@ def restore(db, current):
 
 def handle(db, op, data):
     if op == "actions.sample":
-        return sample_job(db)
+        job = sample_job(db)
+        if job and data.get("checkRatings"):
+            # A previous session may have saved a dislike just before it
+            # closed, without having reserved the replacement batch yet.
+            job["dislikes"] = [row[0] for row in db.db.execute(
+                "SELECT id FROM songs WHERE id IN (SELECT value FROM json_each(?)) AND rating='dislike'",
+                (json.dumps(job["ids"][job["confirmed"]:]),))]
+        return job
     if op == "actions.discardSample":
         if "key" in data and data["key"] != (db.get("actions.sample") or {}).get("key"):
             raise ValueError("The saved listening playlist changed. Review it before discarding it.")
