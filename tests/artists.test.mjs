@@ -202,3 +202,27 @@ test('Pending subscription checks pass 100 artists and leave an inaccessible pro
   assert.deepEqual(requests, Array.from({ length: 101 }, (_, index) => channel(index)));
   assert.deepEqual((await ui.db('actions.pendingSubscriptions')).map(item => item.id), [channel(2)]);
 });
+
+test('subscription results separate refusals from lost replies and count only actual profile reads', async t => {
+  const ui = await setup(t, [track(1), track(2), track(3), track(4, { name:'Unlinked' })]);
+  const counts = {};
+  ui.progress = values => Object.assign(counts, values);
+  ui.post = (endpoint, body) => {
+    if (endpoint === 'browse') return profile(body.browseId);
+    if (body.channelIds[0] === channel(1)) return {status:'STATUS_FAILED'};
+    if (body.channelIds[0] === channel(2)) throw Error('Lost reply');
+    return {status:'STATUS_SUCCEEDED'};
+  };
+  const list = await listArtists(ui, 1);
+  await subscribeArtists(ui, list.artists);
+  assert.equal(counts['Profiles processed'], 4);
+  assert.equal(counts['Profiles remaining'], 0);
+  assert.equal(counts['Profiles checked'], 3);
+  assert.equal(counts['Failed subscription requests'], 1);
+  assert.equal(counts['Failed profile checks'], 0);
+  assert.equal(counts['Artists without links'], 1);
+  assert.equal(counts['Artist profiles awaiting a subscription check'], 1);
+  assert.equal(counts['New subscriptions'], 1);
+  await ui.restart();
+  assert.deepEqual((await ui.db('actions.pendingSubscriptions')).map(p => p.id), [channel(2)]);
+});

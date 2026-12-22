@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {addMissingSongs, scanArtists, addFromCatalog, checkSavedAdditions} from '../extension/imports.js';
-import {createImportProgress, importStatistics} from '../extension/import-progress.js';
+import {createImportProgress, importStatistics, operationStatistics} from '../extension/import-progress.js';
 import {refreshPlaylist} from '../extension/collection.js';
 import {createReport} from '../extension/diagnostics.js';
 import {nativeFixture as fixture} from './native-fixture.mjs';
@@ -837,4 +837,18 @@ test('The dashboard follows new operations and copies even the lines outside the
   } finally {
     panel.finish();
   }
+});
+
+test('each operation measures only new work in active minutes, and averages all saved groups', () => {
+  for (const [tool, metric] of [['artists','Profiles checked'], ['duplicates','Repeated songs reviewed'], ['likes','Songs liked']]) {
+    const stats = operationStatistics(tool, {[metric]:125}, {[metric]:120}, 30000);
+    assert.equal(stats.speed, '10');
+    assert.equal(stats[metric], '125');
+  }
+  const current = {'Songs confirmed':149, 'Completed groups':3, 'Songs still to add':51};
+  const stats = operationStatistics('random', current, {'Songs confirmed':99}, 60000);
+  assert.equal(stats.speed, '50');
+  assert.equal(stats['Songs per completed group'], '49.67');
+  assert.equal(stats.estimate, '00:01:01');
+  assert.equal(operationStatistics('random', current, current, 0).speed, '—');
 });

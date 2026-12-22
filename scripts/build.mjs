@@ -110,7 +110,7 @@ function inspect(node, name) {
     if (['Error','fail','problem','blocked'].includes(method)) collect(first, labels.messages);
     if (name !== 'cores') {
       if (['warn','notify'].includes(method)) collect(first, labels.warningMessages);
-      if (['run','button','protectedButton','newReport'].includes(method)) collect(first, labels.operationNames);
+      if (['run','monitored','button','protectedButton','newReport'].includes(method)) collect(first, labels.operationNames);
       if (method === 'action' && name === 'actions') collect(second, labels.localCalls, 'actions.');
       if (method === 'localPages' && name === 'imports') collect(second, labels.localCalls, 'imports.');
       if (method === 'db') collect(first, labels.localCalls);

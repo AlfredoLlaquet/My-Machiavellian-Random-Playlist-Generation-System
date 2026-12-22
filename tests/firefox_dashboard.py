@@ -20,6 +20,8 @@ const button = name => [...document.querySelectorAll("button")].find(b =>
 const message = () => get("#message").textContent;
 const idle = () => get("#process").hidden && !get("#sections").inert;
 const source = Number(new URLSearchParams(location.search).get("music"));
+const checkbox = label => [...document.querySelectorAll("#collection label")].find(node =>
+  node.textContent.trim().startsWith(label)).querySelector("input");
 const phase = sessionStorage.getItem("testPhase");
 const post = (path, body = "") => fetch("TEST_SITE/" + path, {method:"POST", body});
 function check(test, label) {
@@ -33,6 +35,8 @@ async function until(test, label) {
   check(false, "Timed out waiting for " + label);
 }
 async function key(name) {
+  const dashboard = await browser.tabs.getCurrent();
+  if (!dashboard.active) await browser.tabs.update(dashboard.id, {active:true});
   let received = false;
   const observe = event => {
     if (event.isTrusted && event.key === (name === "Space" ? " " : name)) received = true;
@@ -82,6 +86,29 @@ async function inspectReport() {
   await until(() => !get("#diagnostic").open, "Escape to close just the report");
   return text;
 }
+// Exercise the actual button while locked, dismiss with a click, then
+// confirm from the keyboard. The server checks the exact request sequence.
+async function confirmOnce(name, parts, protectedAction = true) {
+  const control = [...get("#collection").querySelectorAll("button")].find(b => b.textContent === name);
+  check(control && control.getClientRects().length, name + " is missing");
+  const allow = checkbox("Allow changes to the collection");
+  let prompts = [];
+  window.confirm = text => { prompts.push(text); return prompts.length === 2; };
+  if (allow.checked) allow.click();
+  if (protectedAction) {
+    control.click();
+    control.focus();
+    check(control.disabled && document.activeElement !== control && !prompts.length && idle(), name + " unlocked");
+    allow.click();
+  }
+  check(control === button(name), name + " unavailable");
+  control.click();
+  check(idle() && control === button(name) && prompts.length === 1 && parts.every(p => prompts[0].includes(p)),
+    name + " failed on dismissal " + prompts[0]);
+  control.focus();
+  await key("Enter");
+  check(prompts.length === 2 && prompts[0] === prompts[1], name + " asked about a different operation");
+}
 async function run() {
   if (phase === "changed" || phase === "stillChanged") {
     await until(() => button("Reconnect"), "account mismatch");
@@ -93,23 +120,37 @@ async function run() {
     return;
   }
   await until(() => idle() && !get("#sections").hidden, "the saved collection");
-  const checkbox = label => [...document.querySelectorAll("#collection label")].find(node =>
-    node.textContent.trim().startsWith(label)).querySelector("input");
   const allow = checkbox("Allow changes to the collection");
   check(!allow.checked && !button("Refresh entire collection") && !button("Resume refresh") &&
     button("Back up now"), "The collection did not start locked");
+  if (phase === "restored") {
+    check(button("End refresh"), "No pending work after reconnect");
+    window.confirm = () => { throw Error("Backing up asked for permission"); };
+    button("Back up now").click();
+    await until(() => idle() && button("Delete backup"), "a backup with a pending refresh");
+    await confirmOnce("End refresh", ["clear the remaining work", "stay on this computer"], false);
+    await until(() => idle() && !button("End refresh"), "the end of the pending refresh");
+    sessionStorage.setItem("testPhase", "backup");
+    await confirmOnce("Restore backup", [".sqlite", "MiB", "safety copy", "cannot undo edits"]);
+    return;
+  }
+  if (phase === "backup") {
+    const selector = "select[aria-label='Choose a backup']";
+    check(get(selector).options.length === 2 && button("End refresh"), "Lost safety copy or pending refresh");
+    await confirmOnce("Delete backup", [get(selector).value, "cannot undo"], false);
+    await until(() => idle() && get(selector).options.length === 1, "deleting only one backup");
+  }
   allow.focus();
   await key("Space");
   check(allow.checked && idle(), "Space did not unlock the collection");
   if (!phase) {
     const option = checkbox("Read album credits");
     check(option.checked && button("Refresh entire collection"), "Changing permission started work or changed album credits");
-    window.confirm = text => text.includes("leave album credits for later");
     option.focus();
     await key("Space");
     await key("Tab");
     check(!option.checked && document.activeElement === button("Refresh entire collection"), "Keyboard navigation failed");
-    await key("Enter");
+    await confirmOnce("Refresh entire collection", ["all numbered playlists", "hours", "leave album credits for later"]);
     const warning = get("#running-warning");
     await until(() => !warning.hidden && warning.textContent.includes("Waiting for YouTube Music"), "a shared service wait");
     check(document.activeElement === button("Pause") && !button("Add Songs") && !button("Resume refresh"),
@@ -133,10 +174,8 @@ async function run() {
     return;
   }
 
-  check(phase === "restored" && button("Resume refresh"), "The original account lost its saved refresh");
-  window.confirm = text => text.includes("leave album credits for later");
-  button("Resume refresh").focus();
-  await key("Enter");
+  check(phase === "backup" && button("Resume refresh"), "The original account lost its saved refresh");
+  await confirmOnce("Resume refresh", ["saved collection refresh", "leave album credits for later"]);
   await until(() => /playlist 2 of 2/i.test(message()), "the remaining playlist");
   get("#latest-report").focus();
   await post("allow-retry");
@@ -164,10 +203,19 @@ async function run() {
   filter.dispatchEvent(new Event("change"));
   await until(() => idle() && get("#collection").textContent.includes("No matching entries"), "a playlist filter");
 
-  allow.click();
-  window.confirm = text => text.includes("totals in List Artists");
+  await confirmOnce("Refresh playlist list only", ["names and membership"]);
+  await until(() => idle() && button("Read all unread playlists"), "new playlist without saved songs");
+  await confirmOnce("Read all unread playlists", ["save 1 unread playlist"]);
+  await until(() => idle() && !button("Read all unread playlists"), "one new playlist");
+  const chosen = get("#collection .picker input[type=checkbox]");
+  chosen.click();
+  await confirmOnce("Refresh selected playlists", ["1 saved playlist", "Alfredo"]);
+  await until(() => idle() && !button("Refresh selected playlists"), "an updated selection");
+  get("input[aria-label='Playlist URL or ID']").value = "PLone";
+  await confirmOnce("Add an existing playlist by URL", ["PLone", "save"]);
+  await until(() => idle() && !get("input[aria-label='Playlist URL or ID']").value, "a playlist by ID");
   await post("allow-credits");
-  button("Read missing album credits").click();
+  await confirmOnce("Read missing album credits", ["totals in List Artists"]);
   await until(() => idle() && message().includes("Saved credits"), "the explicitly requested album");
   await visit("Random Songs", "Create playlist");
   await post("stale");
@@ -179,7 +227,11 @@ async function run() {
   button("Add an existing playlist by URL").click();
   await until(() => idle() && !get("#report-storage").hidden, "report storage failure");
   const expected = await inspectReport();
-  Object.defineProperty(navigator.clipboard, "writeText", {value:async () => {throw Error("blocked");}});
+  let copied, blocked = true;
+  Object.defineProperty(navigator.clipboard, "writeText", {value:async value => {
+    if (blocked) throw Error("blocked");
+    copied = value;
+  }});
   button("Copy diagnostic report").click();
   const text = get("#report-text");
   await until(() => get("#diagnostic").open && text.selectionEnd === expected.length, "manual copying");
@@ -192,6 +244,38 @@ async function run() {
   button("List artists").click();
   await until(() => idle() && button("Download list"), "local artist exports");
   check(get("#artists table").textContent.includes("Test artist"), "Missing confirmed album artist");
+  blocked = false;
+  get("#artists input[type=checkbox]").checked = true;
+  button("List artists").click();
+  const log = get("#artists-log");
+  await until(() => button("Pause scrolling") && message().includes("ZZ profile"), "the last subscription check");
+  check(!idle() && log.readOnly && button("Download list"), "Artist exports lost during subscriptions");
+  button("Pause scrolling").click();
+  const previous = log.value;
+  button("Copy list").click();
+  check(copied.includes("Test artist") && copied.includes("Solo 319"), "List export during a failed subscription");
+  const original = HTMLAnchorElement.prototype.click;
+  let filename;
+  HTMLAnchorElement.prototype.click = function() { filename = this.download; };
+  button("Download list").click();
+  HTMLAnchorElement.prototype.click = original;
+  check(filename === "MMRPGS-artists.csv", "Missing artist download");
+  button("Copy entire log").click();
+  check(copied.split("\\n").length > 300 && copied.includes("Solo 319") && copied.includes("List artists"),
+    "Copy did not include early and late log entries");
+  const live = copied;
+  await post("finish-profile");
+  await until(() => idle(), "the subscription summary");
+  check(previous === log.value && button("Show latest"), "Scrolling resumed without permission");
+  button("Copy entire log").click();
+  check(copied.startsWith(live) && copied.split("\\n").at(-1).includes("already subscribed"), "Final log line");
+  button("Show latest").click();
+  check(log.value === copied.split("\\n").slice(-300).join("\\n"), "The log did not show the last 300 lines");
+  for (const [label, expected] of [["Profiles processed","322"],["Profiles remaining","0"],
+    ["Profiles checked","2"],["Existing subscriptions","1"],["Failed profile checks","1"],["Artists without links","320"]])
+    check(get('#artists [data-count="' + label + '"]').textContent === expected, "Wrong " + label);
+  const report = await inspectReport();
+  check(!/Solo [0-9]|ZZ profile|UC[A-Z]{22}|v[0-9]{10}|https?:|\\/tmp\\//.test(report), "Private details leaked from the log");
   await post("disconnect");
   button("List artists").click();
   await until(() => button("Reconnect"), "a disconnected helper");
@@ -203,6 +287,7 @@ run().catch(error => post("result", String(error)));
 """
 
 LIBRARY = "FEmusic_liked_playlists"
+LAST = "UC" + "Z" * 22
 KEYS = {"Space": " ", "Enter": "\ue007", "Tab": "\ue004", "Escape": "\ue00c"}
 
 
@@ -219,7 +304,11 @@ def desktop_key(pid, name):
                       "--name", "MMRPGS", check=False).splitlines()
         return matches[0] if len(matches) == 1 else None
 
-    window = wait_for(find_dashboard, 20)
+    try:
+        window = wait_for(find_dashboard, 20)
+    except TimeoutError as error:
+        titles = x11("search", "--onlyvisible", "--pid", str(pid), "getwindowname", "%@", check=False)
+        raise RuntimeError(f"No unique dashboard window for {name}. Visible Firefox windows were {titles!r}.") from error
     x11("windowraise", window, "windowfocus", "--sync", window)
     if x11("getwindowfocus") != window:
         raise RuntimeError("The test dashboard does not have keyboard focus.")
@@ -259,6 +348,9 @@ class Dashboard(Music):
         if self.path == "/allow-retry":
             self.server.resume.set()
             return self.send(b"done", "text/plain")
+        if self.path == "/finish-profile":
+            self.server.finish_profile.set()
+            return self.send(b"done", "text/plain")
         if self.path == "/allow-credits":
             self.server.allow_credits = True
             return self.send(b"done", "text/plain")
@@ -271,26 +363,47 @@ class Dashboard(Music):
         if name == LIBRARY:
             cards = [{"gridPlaylistRenderer": {"title": {"simpleText": TITLE}, "playlistId": identifier}}
                      for identifier in ("PLone", "PLtwo")]
+            if self.server.calls.count(LIBRARY) > 1:
+                cards.append({"gridPlaylistRenderer": {"title": {"simpleText": "Alfredo's __II__"}, "playlistId": "PLthree"}})
             data = {"contents": {"gridRenderer": {"items": cards}}}
         elif name == "VLPLtwo" and self.server.calls.count(name) == 1:
             self.send_response(429)
             self.send_header("Retry-After", "90")
             self.end_headers()
             return
+        elif name == ARTIST:
+            self.send_error(403)
+            return
+        elif name == LAST:
+            assert self.server.finish_profile.wait(timeout=45)
+            data = {"header": {"subscribeButtonRenderer": {"channelId": LAST, "subscribed": True}}}
+        elif name == "MPRE_compilation":
+            data = {"header": {"musicResponsiveHeaderRenderer": {
+                "straplineTextOne": {"runs": [{"text": "Various Artists"}]}}}}
         elif name == "MPRE_credits":
             assert self.server.allow_credits, "An unchecked refresh looked up the album."
             artist = {"text": "Test artist", "navigationEndpoint": {"browseEndpoint": {"browseId": ARTIST}}}
             data = {"header": {"musicResponsiveHeaderRenderer": {"straplineTextOne": {"runs": [artist]}}}}
         else:
-            assert name in ("VLPLone", "VLPLtwo"), name
+            assert name in ("VLPLone", "VLPLtwo", "VLPLthree"), name
             if name == "VLPLtwo":
                 assert self.server.resume.wait(timeout=45), "The dashboard did not finish its keyboard test."
-            songs = ([track(f"v{i:010}", "Björk 100XY") for i in range(50)] if name == "VLPLone" else
+            songs = ([track(f"v{i:010}", "Björk 100XY") for i in range(50)] if name != "VLPLtwo" else
                      [track("t1111111111", "Björk 100%_")])
             album = {"text": "Example album", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPRE_credits"}}}
             for song in songs:
                 song["musicResponsiveListItemRenderer"]["flexColumns"].append({
                     "musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [album]}}})
+            if name == "VLPLtwo":
+                collection = {"text": "Compilation", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPRE_compilation"}}}
+                for n in range(321):
+                    song = track(f"u{n:010}", "Private recording")
+                    columns = song["musicResponsiveListItemRenderer"]["flexColumns"]
+                    singer = {"text": f"Solo {n}"} if n < 320 else {
+                        "text": "ZZ profile", "navigationEndpoint": {"browseEndpoint": {"browseId": LAST}}}
+                    columns[1]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"] = [singer]
+                    columns.append({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [collection]}}})
+                    songs.append(song)
             data = {"contents": {"musicPlaylistShelfRenderer": {"playlistId": name[2:], "contents": songs}}}
         self.send(json.dumps(data).encode(), "application/json")
 
@@ -304,6 +417,7 @@ def main():
         home = Path(work)
         site = f"http://127.0.0.1:{server.server_port}"
         server.calls, server.result = [], None
+        server.finish_profile = threading.Event()
         server.resume, server.allow_credits = threading.Event(), False
         subprocess.run([sys.executable, str(ROOT / "native/install.py")], env=dict(os.environ, HOME=work), check=True)
         # Only the disposable helper simulates a failed status read, full disk and lost connection.
@@ -325,7 +439,10 @@ def main():
             archive = make_test_extension(home, site, True, SCRIPT)
             check_browser(home, site, archive, server, True, verify_requests=lambda first: None,
                           timeout=360, desktop=desktop)
-            assert server.calls == [LIBRARY, "VLPLone", "VLPLtwo", "VLPLtwo", "MPRE_credits"], server.calls
+            assert server.calls[:4] == [LIBRARY, "VLPLone", "VLPLtwo", "VLPLtwo"], server.calls
+            assert server.calls[4:8] == [LIBRARY, "VLPLthree", "VLPLone", "VLPLone"], server.calls
+            assert sorted(server.calls[8:10]) == ["MPRE_compilation", "MPRE_credits"], server.calls
+            assert server.calls[10:] == [ARTIST, LAST], server.calls
             assert len(list((home / "MMRPGS").glob("*/MMRPGS.sqlite"))) == 1
         finally:
             server.shutdown()

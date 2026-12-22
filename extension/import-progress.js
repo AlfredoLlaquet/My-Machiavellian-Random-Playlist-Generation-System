@@ -86,6 +86,7 @@ export function operationStatistics(tool, totals, initial, active) {
   }
   const completed = (totals[speed] ?? 0) - (initial?.[speed] ?? 0);
   result.speed = active > 0 ? decimal(Math.max(0, completed) * 60000 / active) : '—';
+  if (totals.recovered != null) result.recovered = count(totals.recovered);
   if (tool === 'random' && totals['Completed groups'])
     result['Songs per completed group'] = decimal(totals['Songs confirmed'] / totals['Completed groups']);
   if (tool === 'random' && completed > 0 && active > 0 && totals['Songs still to add'] > 0)
@@ -110,7 +111,7 @@ export function createImportProgress(el, tool = 'import') {
   const figures = display ? [
     ...display.groups.map(group => metrics(Object.fromEntries(group.map(name => [name, name])))),
     metrics({elapsed:'Elapsed time', active:'Time running', speed:display.rate,
-      ...(tool === 'random' ? {estimate:'Estimated time left to add songs'} : {recovered:'Reads recovered'})}),
+      recovered:'Reads recovered', ...(tool === 'random' ? {estimate:'Estimated time left to add songs'} : {})}),
     el('small', {class:'muted'}, 'Totals include saved work. Speeds use only this run and exclude pauses.')
   ] : [
       metrics({requests:'Names and IDs checked', choices:'Choices needed', artists:'Artists processed',
@@ -187,14 +188,17 @@ export function createImportProgress(el, tool = 'import') {
       lines = [];
       initial = pausedAt = ended = null;
       waiting = false;
-      job = display ? {} : null;
+      job = display ? {recovered:0} : null;
       saved = pausedTime = 0;
       start = performance.now();
       panel.hidden = false;
       state.textContent = 'Running';
       notice.textContent = log.value = '';
       for (const field of Object.values(values)) field.textContent = '—';
-      if (display) values[display.groups[0][0]].textContent = 'Counting…';
+      if (display) {
+        const first = title === 'Check pending subscriptions' ? 'Profiles remaining' : display.groups[0][0];
+        values[first].textContent = 'Counting…';
+      }
       timer = setInterval(show, 500);
       record(title);
       followLog(true);
@@ -206,7 +210,7 @@ export function createImportProgress(el, tool = 'import') {
       Object.assign(job, facts);
     },
     recovered() {
-      if (values.recovered && display) values.recovered.textContent = count(job.recovered = (job.recovered || 0) + 1);
+      if (display) job.recovered++;
     },
     wait(value) {
       waiting = value;
@@ -226,11 +230,31 @@ export function createImportProgress(el, tool = 'import') {
       record(state.textContent);
       show();
     },
+    summary() {
+      if (!display || !job) return '';
+      if (tool === 'random' && job['Songs confirmed'] != null && job['Songs requested'] != null) {
+        const pending = job['Songs awaiting a check'];
+        return ' Music confirmed ' + count(job['Songs confirmed']) + ' of ' + count(job['Songs requested']) +
+          ' requested songs.' + (pending ? ' Check the last ' + count(pending) + (pending === 1 ? ' song.' : ' songs.') : '');
+      }
+      if (tool === 'artists' && job['Profiles processed'] != null)
+        return ' MMRPGS processed ' + count(job['Profiles processed']) + ' profiles. ' + count(job['Profiles remaining']) +
+          ' remain. Check the list for unconfirmed subscriptions.';
+      if (tool === 'duplicates' && job['Repeated songs found'] != null)
+        return ' Music removed ' + count(job['Extra entries removed']) +
+          ' extra entries. Review any unconfirmed removals below.';
+      if (tool === 'likes' && job['Songs liked'] != null)
+        return ' Music accepted ' + count(job['Songs liked']) + ' Likes and rejected ' + count(job['Likes rejected']) +
+          '.' + (job['Likes to check'] ? ' See Likes to check for unconfirmed requests.' : '');
+      return '';
+    },
     finish(error, message) {
       ended = performance.now();
       clearInterval(timer);
-      state.textContent = error ? 'Stopped' : 'Run ended';
-      record(message || error?.message || 'Run ended.');
+      state.textContent = error ? 'Stopped' : 'Finished';
+      for (const field of Object.values(values)) if (field.textContent === 'Counting…') field.textContent = '—';
+      const last = message || error?.message || 'Run ended.';
+      if (!lines.at(-1)?.endsWith('  ' + last)) record(last);
       show();
       timer = null;
     }

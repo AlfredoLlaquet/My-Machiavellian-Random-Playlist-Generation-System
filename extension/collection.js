@@ -353,8 +353,10 @@ export function mountCollection(ui) {
   const card = (...children) => e('div',{class:'card stack'},...children);
   const row = (...children) => e('div',{class:'row'},...children);
   const note = text => e('p',{class:'muted'},text);
-  const button = (text, fn, style='') => e('button', {class:style,'data-run':true,
-    type:'button',onclick:() => ui.run(text, fn)},text);
+  const button = (text, fn, style='', question) => e('button', {class:style, 'data-run':true,
+    type:'button', onclick:() => {
+      if (!question || ui.confirm(question()) === true) return ui.run(text, fn);
+    }}, text);
   const allow = e('input', {type:'checkbox', autocomplete:'off'});
   const protectedButtons = new Map();
   let permitted = false;
@@ -446,7 +448,7 @@ export function mountCollection(ui) {
     operations.replaceChildren(e('h2',{},'Refresh in progress'),
       note('Keep the dashboard and the Music tab open. Pause waits for current requests to finish. Cancel keeps your saved work.'));
     await refreshCollection(ui, mode, selected, credits);
-    selections.clear();
+    if (mode === 'selected') selections.clear();
     offset = 0;
   }
   function addressControls() {
@@ -527,14 +529,11 @@ export function mountCollection(ui) {
       },'danger') : null, status.backups.length ? button('Delete backup',async()=>{
         const name = selector.value;
         const copy = status.backupDetails[name];
-        if (!await ui.confirm('Permanently delete this backup?\n\n' + describe(name) + '\n' + name +
-          '\n\nYour current collection and all other backups will stay. You cannot undo the deletion.')) {
-          ui.report('No backup was deleted.');
-          return;
-        }
         await ui.db('collection.deleteBackup', {name, token:copy.token});
         ui.report('Deleted ' + name + '.');
-      },'danger') : null), status.backups.length ? filename : note('No backups saved for this account.')));
+      },'danger', () => 'Permanently delete this backup?\n\n' + describe(selector.value) + '\n' + selector.value +
+        '\n\nYour current collection and all other backups will stay. You cannot undo the deletion.') : null),
+      status.backups.length ? filename : note('No backups saved for this account.')));
   }
   function showUnfinished(plan) {
     const remaining = plan.remaining.length;
@@ -553,7 +552,8 @@ export function mountCollection(ui) {
     let choice;
     const credits = () => choice ? choice.value === 'yes' : plan.includeAlbums;
     const resume = protectedButton('Resume refresh', () =>
-      'Continue the saved refresh? ' + playlistSummary({...plan, done:plan.total - remaining}) +
+      'Continue the saved ' + (plan.mode === 'selected' ? 'selection of playlists' : 'collection refresh') + '? ' +
+        playlistSummary({...plan, done:plan.total - remaining}) +
         (['all','partial'].includes(plan.mode) ? ' ' + albumChoice(credits()) : ''),
       () => read('resume', credits()), 'primary', () => !choice || Boolean(choice.value));
     resume.dataset.recovery = 'refresh';
@@ -572,11 +572,9 @@ export function mountCollection(ui) {
       }
     }
     operations.append(row(resume,button('End refresh', async()=>{
-      if (await ui.confirm('End this refresh and clear the remaining work? Saved playlists and album credits will stay on this computer.')) {
-        await ui.db('refresh.cancel',{job:plan.job});
-        ui.report('Refresh ended. MMRPGS kept the saved playlists and album credits.');
-      } else ui.report('Your unfinished refresh is still available.');
-    },'danger')), note('Resume refresh continues the saved request without rereading completed playlists. End refresh clears the request and keeps the saved playlists.'));
+      await ui.db('refresh.cancel',{job:plan.job});
+      ui.report('Refresh ended. MMRPGS kept the saved playlists and album credits.');
+    },'danger', () => 'End this refresh and clear the remaining work? Saved playlists and album credits will stay on this computer.')), note('Resume refresh continues the saved request without rereading completed playlists. End refresh clears the request and keeps the saved playlists.'));
   }
   section.append(e('label',{},allow,' Allow changes to the collection'), summary, operations, saved, maintenance, browse);
   ui.onRefresh(async () => {

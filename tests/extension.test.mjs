@@ -749,3 +749,104 @@ test('Only this dashboard and the same Music account can request an allowed writ
   assert.ok((await ratings(batch)).unsent);
   assert.equal(requests.length,3);
 });
+
+test('the eight Collection operations require permission and one current, specific confirmation', async t => {
+  const ui = await nativeFixture(t, {initialize:false});
+  clock(ui);
+  const panel = mountPanel(ui, false);
+  const requests = [];
+  ui.post = (_, {browseId}) => {
+    requests.push(browseId);
+    if (browseId === library) return catalog('PL1', 'PL2');
+    if (browseId === 'MPRE0001')
+      return {header:{musicResponsiveHeaderRenderer:{straplineTextOne:{runs:[linked('Early bird',artist)]}}}};
+    return source(browseId.slice(2));
+  };
+  ui.refreshPlaylist = id => refreshPlaylist(ui, id);
+  const changes = [];
+  const db = ui.db;
+  ui.db = async (op, data) => {
+    if (!['collection.status','collection.search'].includes(op)) changes.push(op);
+    return db(op, data);
+  };
+  let reloads = 0, accounts = 0;
+  ui.checkAccount = () => {accounts++;};
+  globalThis.location = {reload:() => {reloads++;}};
+  t.after(() => { delete globalThis.location; });
+  async function exercise(label, expected, target, request) {
+    panel.allow(false);
+    const button = panel.buttons.get(label);
+    const status = await db('collection.status');
+    const before = changes.length, start = requests.length, checked = accounts;
+    let prompts = 0;
+    ui.confirm = message => {
+      prompts++;
+      assert.match(message, expected);
+      return prompts === 2;
+    };
+    assert.equal(button.disabled, true, label);
+    await button.onclick();
+    assert.equal(prompts, 0);
+    panel.allow(true);
+    assert.equal(button.disabled, false, label);
+    await button.onclick();
+    assert.equal(prompts, 1);
+    assert.equal(changes.length, before);
+    assert.equal(accounts, checked);
+    assert.equal(requests.length, start);
+    assert.equal(panel.buttons.get(label), button);
+    assert.deepEqual(await db('collection.status'), status);
+    await button.onclick();
+    assert.equal(prompts, 2, label);
+    assert.equal(accounts, checked + 1);
+    assert.equal(changes.slice(before).filter(op => op === target).length, 1, label + ' ' + changes.slice(before));
+    assert.deepEqual(requests.slice(start), request, label);
+  }
+  await panel.draw();
+  assert.equal(panel.permission.checked, false);
+  assert.equal(panel.credits.checked, true);
+  panel.credits.checked = false;
+  await exercise('Refresh entire collection', /all numbered playlists.*hours.*leave album credits/, 'refresh.begin',
+    [library, 'VLPL1', 'VLPL2']);
+  await exercise('Refresh playlist list only', /names and membership/, 'refresh.begin', [library]);
+  const chosen = panel.checkboxes.at(-1);
+  chosen.checked = true;
+  chosen.onchange();
+  await exercise('Refresh selected playlists', /1 saved playlist[\s\S]*Alfredo's __II__/, 'refresh.begin', ['VLPL2']);
+  panel.controls.get('Playlist URL or ID').value = 'https://music.youtube.com/playlist?list=PL1';
+  await exercise('Add an existing playlist by URL', /PL1.*save/, 'refresh.one', ['VLPL1']);
+  await exercise('Read missing album credits', /save missing album credits.*List Artists/, 'albums.record', ['MPRE0001']);
+  const list = (await db('collection.status')).playlists;
+  const third = {id:'PL3',title:"Alfredo's __III__"};
+  await db('refresh.begin', {mode:'list', playlists:[...list, third]});
+  await panel.draw();
+  await exercise('Read all unread playlists', /save 1 unread playlist/, 'refresh.begin', ['VLPL3']);
+  await db('refresh.begin', {mode:'all', playlists:[...list, third], includeAlbums:false});
+  await panel.draw();
+  await exercise('Resume refresh', /0 of 3.*leave album credits/, 'refresh.resume', ['VLPL1','VLPL2','VLPL3']);
+  panel.allow(false);
+  await panel.buttons.get('Back up now').onclick();
+  const [backup] = (await db('collection.status')).backups;
+  panel.controls.get('Choose a backup').value = backup;
+  await exercise('Restore backup', /Restore .*sqlite[\s\S]*MiB[\s\S]*safety copy.*cannot undo/, 'collection.restore', []);
+  assert.equal(reloads, 1);
+  assert.equal(panel.permission.checked, false);
+  assert.equal(panel.buttons.get('Refresh entire collection').disabled, true);
+  assert.equal(panel.buttons.get('Delete backup').disabled, undefined);
+});
+
+test('a different account, changed target or reconnect invalidates collection permission before the write', async t => {
+  const ui = await nativeFixture(t, {initialize:false});
+  const panel = mountPanel(ui);
+  await panel.draw();
+  const refresh = panel.buttons.get('Refresh entire collection');
+  ui.checkAccount = () => {throw Error('Different account');};
+  await assert.rejects(refresh.onclick(), /Different account/);
+  ui.checkAccount = () => {panel.lock.reset();};
+  await assert.rejects(refresh.onclick(), /selection changed/);
+  assert.equal(refresh.disabled, true);
+  panel.allow(true);
+  ui.confirm = () => {panel.credits.checked = !panel.credits.checked; return true;};
+  await assert.rejects(refresh.onclick(), /selection changed/);
+  assert.equal((await ui.db('collection.status')).refresh, null);
+});

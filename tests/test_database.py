@@ -681,6 +681,78 @@ class FirefoxConnection(unittest.TestCase):
                 self.assertIn("same MMRPGS download", failure["error"])
             self.assertEqual(os.listdir(directory), [])
 
+    def test_upgrade_with_a_custom_folder_backup_and_unfinished_listening_playlist(self):
+        for version in ("3.0.2", "3.0.3", "4.0.0"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as folder:
+                home = Path(folder)
+                collection = home / "My existing collection"
+                environment = {**os.environ, "HOME": str(home)}
+                with zipfile.ZipFile(NATIVE.parent / f"installers/MMRPGS-{version}.zip") as archive:
+                    archive.extractall(home)
+                old = home / f"MMRPGS-{version}/native"
+                launcher = home / ".local/share/mmrpgs/host/start"
+
+                def install(source, *args):
+                    subprocess.run([sys.executable, source / "install.py", *args], cwd=home,
+                                   env=environment, check=True, capture_output=True)
+
+                def send(*messages):
+                    received = subprocess.run([launcher], input=b"".join(messages), check=True,
+                                              env=environment, capture_output=True, cwd=home)
+                    replies = decoded(received.stdout)
+                    self.assertEqual(len(replies), len(messages))
+                    self.assertTrue(all(x["ok"] for x in replies), replies)
+                    return [x["result"] for x in replies]
+
+                def earlier(op, **data):
+                    return request(op, data, version=version)
+
+                install(old, "--directory", collection)
+                rows = [track(n) for n in range(52)]
+                ids = [row["id"] for row in rows[:51]]
+                job = send(earlier("refresh.begin", mode="all", playlists=[playlist(1), playlist(2)]),
+                           earlier("refresh.playlist", **playlist(1), rows=rows),
+                           earlier("refresh.playlist", **playlist(2), rows=[rows[50]]),
+                           earlier("refresh.finish"),
+                           earlier("actions.sampleStart", ids=ids, title="Saved mix", limit=1, highest=1))[-1]
+                target = dict(key=job["key"], destination="PL_listening")
+                report = "MMRPGS diagnostic report\nVersion: " + version
+                backup = send(earlier("actions.sampleAdvance", **target, sequence=0),
+                              earlier("actions.sampleAdvance", **target, sequence=1, confirmed=50),
+                              earlier("diagnostics.save", text=report),
+                              earlier("refresh.begin", mode="all", playlists=[playlist(1), playlist(2)], includeAlbums=False),
+                              earlier("refresh.playlist", **playlist(1), rows=rows),
+                              earlier("collection.backup"))[-1]
+                install(NATIVE)
+                status, saved, previous = send(request("collection.status"), request("actions.sample"),
+                                               request("diagnostics.load"))
+                self.assertEqual(previous, report)
+                self.assertTrue(Path(status["path"]).is_relative_to(collection))
+                self.assertEqual(saved["ids"], ids)
+                self.assertEqual(saved["confirmed"], 50)
+                self.assertEqual(saved["summary"]["limit"], 1)
+                self.assertFalse(status["refresh"]["includeAlbums"])
+                self.assertEqual([p["id"] for p in status["refresh"]["remaining"]], ["PL_2"])
+                self.assertEqual(send(request("collection.status", account="another"))[0]["songs"], 0)
+                dislike = {"ratings": [{"id": ids[-1], "rating": "dislike"}]}
+                _, choices, copies = send(request("actions.sampleRatings", dislike),
+                                          request("actions.sampleReplacements", dict(ids=ids[:50], count=1, limit=1)),
+                                          request("collection.search", dict(query=ids[-1])))
+                self.assertEqual(choices["ids"], [rows[51]["id"]])
+                self.assertEqual([row["rating"] for row in copies["rows"]], ["dislike", "dislike"])
+                revised = send(request("actions.sampleAdvance", dict(**target, sequence=saved["sequence"],
+                                                                      confirmed=50, batch=choices["ids"])))[0]
+                self.assertEqual(revised["ids"], ids[:50] + choices["ids"])
+                name = Path(backup["path"]).name
+                token = status["backupDetails"][name]["token"]
+                _, recovered = send(request("collection.restore", dict(name=name, token=token)),
+                                    request("actions.sample"))
+                self.assertEqual(recovered["ids"], revised["ids"])
+                self.assertEqual((recovered["confirmed"], recovered["sent"]), (50, 51))
+                install(NATIVE, "--uninstall")
+                self.assertTrue(Path(backup["path"]).is_file())
+                self.assertTrue(Path(status["path"]).is_file())
+
     def test_upgrade_the_installed_301_helper_with_an_unfinished_refresh_and_edit(self):
         # Use the actual 3.0.1 installer, executable and database in a separate
         # home directory. This process already has the newer modules imported.

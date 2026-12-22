@@ -142,7 +142,7 @@ function lockControls() {
   for (const control of controls) control.disabled = true;
   return () => {
     if (!disconnected) for (const control of controls)
-      if (!control.hasAttribute('data-protected')) control.disabled = false;
+      if (!control.hasAttribute('data-protected')) control.disabled = control.hasAttribute('data-unavailable');
     collectionLock?.sync();
   };
 }
@@ -212,9 +212,23 @@ function recoveryControl(job) {
   if (sections.hidden) return;
   if (active === 'imports') return [...byId(active).querySelectorAll('button.primary:enabled')]
     .find(button => button.textContent !== 'Add missing songs');
-  if (active !== 'collection') return [...byId(active).querySelectorAll('button[data-run]')]
-    .find(button => button.getClientRects().length && /^(Finish saved playlist|Create saved playlist|Check this listening playlist|Resume liking songs|Keep first copies automatically|Check pending subscriptions|List artists)$/.test(button.textContent));
-  const credits = byId(active).querySelector('[data-recovery=albums]:enabled');
+  if (active !== 'collection') {
+    const choices = {
+      random: ['Finish saved playlist', 'Create saved playlist', 'Check this listening playlist'],
+      artists: job.title === 'Check pending subscriptions' ? ['Check pending subscriptions'] : ['List artists'],
+      duplicates: job.title === 'Keep first copies automatically' ?
+        ['Keep first copies automatically', 'Read and check this playlist', 'Check saved result'] :
+        ['Read and check this playlist', 'Check saved result', 'Finish this song'],
+      likes: ['Resume liking songs']
+    };
+    const controls = [...byId(active).querySelectorAll('button[data-run]')];
+    for (const label of choices[active]) {
+      const match = controls.find(button => button.textContent === label && button.getClientRects().length);
+      if (match) return match;
+    }
+    return;
+  }
+  const credits = byId(active).querySelector('[data-recovery=albums]');
   if (job.title === 'Read missing album credits') return credits;
   if (['Resume refresh','Refresh entire collection','Refresh selected playlists','Read all unread playlists'].includes(job.title))
     return byId(active).querySelector('[data-recovery=refresh]') || credits;
@@ -224,7 +238,7 @@ function stopped() {
   const next = recovery?.matches('button') ? ' Choose ' + recovery.textContent + ' in ' + byId('page-title').textContent +
     ' to continue.' : '';
   const tool = tools.find(item => item[0] === active)[1];
-  return tool + ' stopped. Completed changes stay in place.' + next;
+  return tool + ' stopped. Completed changes stay in place.' + (current.monitor?.summary() || '') + next;
 }
 document.addEventListener('focusin', event => {
   if (current) current.returnFocus = byId('process').contains(event.target);
@@ -272,8 +286,9 @@ async function run(title, action) {
     if (failure?.fatal) collectionLock?.reset();
     if (job.monitor && failure && !failure.canceled && !disconnected && !stale) {
       const recovery = recoveryControl(job);
-      if (recovery && !failure.message.includes(recovery.textContent))
-        show(failure.message + ' Review the saved results. Choose ' + recovery.textContent + ' to continue.', 'circle-x');
+      const advice = recovery && !failure.message?.includes(recovery.textContent) ?
+        ' Choose ' + recovery.textContent + ' to continue.' : '';
+      show((failure.message || String(failure)) + job.monitor.summary() + advice, 'circle-x');
     }
     job.monitor?.finish(problem, byId('message').textContent);
     current = null;

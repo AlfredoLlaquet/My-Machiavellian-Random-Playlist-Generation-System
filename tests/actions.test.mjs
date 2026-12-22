@@ -237,7 +237,7 @@ test('artist reports distinguish missing credits, missing links and unconfirmed 
   ui.post = endpoint => {
     if (endpoint === 'browse') return { header: { subscribeButtonRenderer: { channelId: channel, subscribed: false } } };
     assert.equal(endpoint, 'subscription/subscribe');
-    return { status: 'STATUS_FAILED' };
+    return { responseContext: {} };
   };
   const subscriptions = await subscribeArtists(ui, result.artists);
   assert.equal(subscriptions.errors.length, 1);

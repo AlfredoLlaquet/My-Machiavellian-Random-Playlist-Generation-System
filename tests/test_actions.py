@@ -84,6 +84,21 @@ class Actions(unittest.TestCase):
         self.refresh(SECOND, [song(8, C)])
         self.assertEqual(self.action("draw", count=6, hundredths=1)["eligible"], 6)
 
+    def test_an_alias_survives_loss_of_the_original_artist_and_an_intermediate_spelling(self):
+        bridge = {**A, "name": "Former name"}
+        alias = {**B, "name": "Former name"}
+        self.db.append(FIRST["id"], [song(1), song(2, bridge), song(3, alias), song(4, B), song(5, C)])
+        job = self.action("sampleStart", title="Mix", ids=[video(1), video(5)], limit=1)
+        self.action("sampleAdvance", key=job["key"], sequence=0, refused=True)
+        self.refresh(FIRST, [song(4, B), song(5, C)])
+        self.reopen()
+        choices = self.action("sampleReplacements", ids=[video(1)], count=1, limit=1, rejected=[video(5)])
+        self.assertEqual(choices, {"ids": [], "highest": 1})
+        with self.assertRaisesRegex(ValueError, "exceeds the saved artist limit"):
+            self.action("sampleAdvance", key=job["key"], sequence=1, retryCreation=True,
+                        replacedCount=2, batch=[video(1), video(4)])
+        self.assertEqual(self.action("sample")["ids"], [video(1), video(5)])
+
     def test_collaborations_and_playback_replacements(self):
         self.db.append("PL_1", [song(1, artists=[A, B]), song(2), song(3, B), song(4, C)])
         result = self.action("draw", count=2, hundredths=1, preferred=[video(1)])

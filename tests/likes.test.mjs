@@ -177,3 +177,34 @@ test('resume notices a requested reorder and handles a new unread playlist witho
   assert.equal(ui.warnings[0][1]['Unread playlists'], 1);
   assert.deepEqual((await ui.db('collection.status')).refresh.remaining.map(item => item.id), [second.id]);
 });
+
+test('entries passed over, refusals and Likes awaiting review stay separate after a restart', async t => {
+  const ui = await setup(t, [
+    song(1, {rating:'unknown'}), song(2, {rating:'like'}), song(3, {available:false}),
+    song(4), song(5, {rating:'dislike'}), song(6), song(7), song(8, {rating:'unknown'})
+  ]);
+  const like = ui.like;
+  ui.like = id => {
+    like(id);
+    if (id === video(4)) throw Object.assign(Error('Refused'), { definite:true, httpStatus:403 });
+    if (id === video(6)) throw Error('Lost reply');
+  };
+  const delay = ui.delay;
+  ui.delay = ms => {
+    if (ui.sent.length === 2) throw Object.assign(Error('Stopped'), { canceled:true });
+    delay(ms);
+  };
+  await assert.rejects(likeSongs(ui, true), /Stopped/);
+  assert.equal(ui.totals['Entries passed over'], 4);
+  assert.equal(ui.totals['Playlists remaining'], 1);
+  await ui.restart();
+  ui.delay = delay;
+  await likeSongs(ui);
+  assert.deepEqual(ui.sent, [[video(4),0],[video(6),1200],[video(7),2400]]);
+  assert.equal(ui.totals['Likes rejected'], 1);
+  assert.equal(ui.totals['Likes to check'], 1);
+  assert.equal(ui.totals['Songs liked'], 1);
+  assert.equal(ui.totals['Entries passed over'], 5);
+  assert.equal(ui.totals['Playlists remaining'], 0);
+  assert.equal(ui.totals['Playlists finished'], 1);
+});

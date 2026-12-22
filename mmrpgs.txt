@@ -74,6 +74,28 @@ a reply went missing. The Reconnect button lets the reader check saved
 work after a lost connection. Reload saved progress updates the controls
 from local data.
 
+Collection controls
+
+Place “Allow changes to the collection” first. Keep the permission only
+in this open dashboard. Clear it on load, reload, reconnect, restore and
+account changes, even when Firefox restores form values. Keep the album
+preference separate. Navigation, other tabs and global run controls work
+independently of this permission.
+
+Require permission and one specific confirmation before a full refresh,
+a selection, a list-only refresh, reading unread playlists, saving one
+playlist by address, reading missing album credits, resuming a refresh or
+restoring a backup. Identify the targets, counts, album choice and effects
+as applicable. Ask before starting a run so dismissal preserves the form.
+Recheck the account and selected work after confirmation. Preserve later
+decisions about newly discovered consequences such as missing playlists.
+Reapply these rules when the dashboard rebuilds or unlocks its controls.
+The saved album choice, busy state and helper connection still apply.
+
+Search, Previous, Next, Back up now, Delete backup and End refresh work
+with permission off. Keep the confirmation for the last two. Classify
+future buttons by whether they change the working collection on disk.
+
 Database changes and backups
 
 The helper recognizes the previous SQLite format by its version, account
@@ -95,7 +117,8 @@ The “Back up now” button creates a dated SQLite snapshot for the current
 account. “Restore backup” accepts a regular file listed in that account’s
 backups folder. Open the backup read-only, validate its format and run
 SQLite consistency and foreign key checks. Convert and reconcile a
-private working copy.
+private working copy. Compare the selected file identity before opening
+the backup and again before committing the restore.
 Back up the current database before replacing it. Keep the latest report
 and protect confirmed and uncertain edits on Music. Reject a conflicting
 unfinished import or listening playlist. Give each restored edit a fresh
@@ -252,6 +275,22 @@ send a report automatically or retry a Music edit after a reporting error.
 
 Five Music tools
 
+Share the progress panel in extension/import-progress.js across Add
+Songs, Random Songs, artist subscriptions, automatic duplicate removal
+and Like Songs. Keep quick local queries and manual choices compact.
+Show live activity and earlier warnings separately. Attach the monitor
+to the current run. Keep saved totals and subtract the initial values
+when measuring work per minute. Elapsed time includes pauses. Active
+time and speeds exclude them. Leave a missing total unknown until it is
+available. Keep final figures, exports and recovery controls accessible.
+
+Record actions, results, skips, waits and recoveries with local times.
+Display at most 300 recent lines, refreshing about twice a second. Pause
+scrolling on request or when the reader scrolls up. Show latest follows
+the log again. Copy entire log includes the whole run even while paused
+or after completion. Clear private logs when the dashboard closes.
+The diagnostic report may use fixed labels and numeric counts only.
+
   Add Songs. Keep an artist scan in progress separate from the last
   completed scan. Reuse name choices. Explicit channel IDs must leave
   name choices alone. Collect undecided profiles without guessing which
@@ -301,11 +340,28 @@ Five Music tools
 
   Random Songs. Draw distinct eligible videos locally. Require an
   available copy, an identifiable artist and no disliked copy. Count
-  every collaborator and explain any relaxation of the artist limit.
+  each distinct collaborator once. Default to 2,000 songs, 0.15 percent
+  per artist and playback off. Show the effective maximum as the user
+  edits either field. Round the product of the count and the percentage
+  in hundredths divided by 10,000 to the nearest integer, with ties up
+  and a minimum of one. At 2,000 songs, 0.15 percent permits three per
+  artist and 0.10 percent permits two.
+
+  Try up to three combinations. Never fill gaps above the maximum.
+  Keep a compact catalog of equivalent names and channels. Freeze the
+  selected credits and aliases with the original count, limit, playback
+  choice and order. Recheck the highest count across the full selection
+  after replacements. Keep older orders and limits, including a selection
+  saved by a version that allowed extra appearances. Never apply the new
+  defaults to pending work.
+
   Reuse playback approvals. Distinguish unavailable tracks from failed
-  checks and seek replacements. Stop before creation if 50 consecutive
-  checks give no verdict. Save the exact order before creating a private
-  listening playlist. Never accept a collection playlist as the target.
+  checks and seek replacements. Exhaust eligible alternatives without an
+  arbitrary failure cutoff. A short initial draw stops before creation.
+  Report whether eligibility, variety or playback limited it. Show the
+  requested total, selections, checks, replacements, confirmed songs,
+  unconfirmed batch and unsent songs separately. Verify the final count
+  and link to the private playlist. Never target a collection playlist.
 
   Before creation and each addition, including retries and resumed
   additions, ask the signed-in Music tab for the current ratings of the
@@ -335,7 +391,8 @@ Five Music tools
   refusal or an unsent request and an explicit choice. For a lost creation
   reply, verify a pasted destination's name, permission and song order.
   “Finish saved playlist” checks the destination before it checks ratings
-  or replaces anything. Keep the confirmed songs intact. A shorter first
+  or replaces anything. Save a newly verified prefix before starting the
+  next group. Keep the confirmed songs intact. A shorter first
   part of the selection must contain all confirmed songs. Wait 2, 5 and
   10 seconds between rechecks and require the last two results to agree.
   Stop on hidden, reordered, extra or unidentified songs.
@@ -343,7 +400,8 @@ Five Music tools
   List Artists. Count distinct songs locally by album artist. For Various
   Artists use the first track credit. Keep ambiguous credits separate and
   label incomplete coverage. Default to a minimum of 15 and subscriptions
-  enabled. Keep the list available for copying and download during failed
+  enabled. Separate processed artists, actual profile checks, missing
+  links, failures and pending requests. Keep the list available for copying and download during failed
   subscriptions. Confirm subscriptions by profile and reuse earlier
   confirmations. “Check pending subscriptions” reads just those profiles
   and never sends an edit. Raising the minimum must never unsubscribe.
@@ -358,7 +416,8 @@ Five Music tools
 
   Like Songs. Save the random playlist order, position and last request
   time. Keep dispatches at least 1.2 seconds apart. Skip rated, unknown
-  and unavailable songs. A successful dispatch marks every copy as liked.
+  and unavailable songs. Count entries passed over separately from
+  rejections and held Likes. A successful dispatch marks every copy as liked.
   Never verify ratings remotely. Continue past a rejection. Reserve the
   exact song before dispatch and hold any uncertain result across restarts
   and new runs. Keep possibly unsent work from an older version on hold
@@ -596,7 +655,7 @@ For a new version, set matching versions in extension/manifest.json and
 native/host.py. Check the fallback version in extension/connection.js,
 the tests, scripts/package.py, README.md, mmrpgs.txt and BETTER_AGENTS.md.
 Update the packaged instructions, links and module lists. Keep previous
-release archives and checksums intact. Use the original 3.0.1, 3.0.2 and 3.0.3
+release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3 and 4.0.0
 archives in installers for upgrade tests. Never include a profile,
 private database, credentials or test data in the archive.
 
@@ -691,7 +750,7 @@ and an interrupted write. Confirm that completed reads and additions
 survive reopening. Check the visible log, clipboard, counters, backup
 selection and deletion with the simulated website.
 
-Also verify upgrades from the real 3.0.1 and 3.0.2 helper installations.
+Verify upgrades from the 3.0.1, 3.0.2, 3.0.3 and 4.0.0 downloads.
 For each version, use a disposable home with a custom collection folder.
 Save a backup with unfinished work. Follow the README update procedure.
 Check version mismatches, a second account, the album choice or its
@@ -700,6 +759,16 @@ Resume a listening playlist with 50 confirmed songs. Replace a disliked
 song in position 51 and check every saved copy of that video. Restore
 the backup and confirm that no older operation repeats an edit.
 Uninstall and verify that the local collection and backups remain.
+
+Independently count final video IDs and artists with 667 and 666 solo
+artists and four songs each. Verify 2,000 songs in the first case and
+a shortfall at 1,998 without creation in the second. Test 1,000 artists
+at 0.10 percent, repeated credits, aliases, a guest appearance in a later
+group and a lost reply. Verify exact duplicate occurrences and held
+Likes after restarting. Test each protected button while locked and
+after dismissal and confirmation. Exercise the six independent controls.
+Use the dashboard test to check list export after a failed profile and
+the full log during and after a run with more than 300 lines.
 
 On Linux, allow several gigabytes of free disk space. Run the separate
 scale test from the project directory.

@@ -420,7 +420,7 @@ def start_sample(db, data):
     ):
         raise ValueError("An ineligible song was selected. Draw a new selection.")
     summary = {k: data[k] for k in ("limit", "highest", "eligible", "rejected", "failedChecks", "disliked",
-                                    "requested", "hundredths", "read", "unknown", "replacements")
+                                    "requested", "hundredths", "passes", "read", "unknown", "replacements")
                if type(data.get(k)) is int and data[k] >= 0}
     summary.setdefault("requested", len(data["ids"]))
     summary.setdefault("disliked", 0)
@@ -508,12 +508,16 @@ def advance_sample(db, data):
             raise ValueError("The addition does not match the saved batch.")
         if confirmed > job["confirmed"]:
             summary = job.setdefault("summary", {})
-            summary["groups"] = summary.get("groups", 0) + 1
+            # Earlier versions did not count groups. A partial write can
+            # contain fewer than 50 songs, so never guess the missing count.
+            if not job["confirmed"] or "groups" in summary:
+                summary["groups"] = summary.get("groups", 0) + 1
         job["confirmed"] = confirmed
         if "batch" in data:
             reserve_sample_batch(db, job, data)
         else:
-            job["sent"] = confirmed if data.get("acknowledged") or data.get("refused") or data.get("verified") else min(len(job["ids"]), confirmed + 50)
+            settled = data.get("acknowledged") or data.get("refused") or data.get("verified")
+            job["sent"] = confirmed if settled else min(len(job["ids"]), confirmed + 50)
         if data.get("complete") and confirmed == len(job["ids"]):
             db.set("actions.sample", None)
             return

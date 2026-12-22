@@ -235,3 +235,35 @@ test('a contradictory or partial reply cannot confirm the batch from a success l
   assert.equal(ui.writes.length, 3);
   assert.equal((await ui.db('collection.status')).entries, 6);
 });
+
+test('keep the second occurrence, lose the reply and verify it once without deleting again', async t => {
+  const survivor = song(1, 'second');
+  const ui = await setup(t, [song(1, 'first'), survivor, song(2)], [song(2), song(2, 'extra')]);
+  const facts = {};
+  ui.progress = values => Object.assign(facts, values);
+  ui.reply = () => { throw Error('Lost reply'); };
+  const status = await ui.db('actions.duplicates');
+  const keep = { playlist: first.id, token: 'second' };
+  const held = await removeDuplicates(ui, { job:status.job, video:video(1), keep });
+  assert.equal(held.pendingCount, 1);
+  assert.deepEqual(held.pending.keep, keep);
+  assert.deepEqual(ui.writes[0].actions.map(a => a.setVideoId), ['first']);
+  assert.equal(facts['Groups remaining'], 1);
+  await ui.restart();
+  ui.reply = () => accepted;
+  const automatic = await removeDuplicates(ui);
+  assert.equal(automatic.done, 1);
+  assert.equal(facts['Extra entries removed'], 2);
+  assert.equal(facts['Groups remaining'], 0);
+  assert.equal(facts['Removals awaiting a check'], 1);
+  ui.refreshPlaylist = id => {
+    assert.equal(id, first.id);
+    return ui.read(first, [survivor, song(2)]);
+  };
+  await checkSavedRemovals(ui, automatic);
+  assert.equal(facts['Extra entries removed'], 3);
+  assert.equal(facts['Repeated songs reviewed'], 2);
+  assert.equal(facts['Removals awaiting a check'], 0);
+  assert.equal(ui.writes.length, 2);
+  assert.match((await ui.db('actions.memo')).join(' '), /Keeping second/);
+});

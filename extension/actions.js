@@ -64,10 +64,11 @@ export async function drawSongs(ui, { count, percent, checkPlayback }, excluded 
     }
     preferred = draw.ids.filter(id => approved.has(id));
     if (preferred.length === count) return { ...selection, rejected: unavailable, failedChecks };
-    if (draw.eligible - excluded.size < count)
+    if (draw.eligible - excluded.size < count) {
+      ui.progress?.({ 'Songs selected': preferred.length });
       throw Error('Too few eligible songs passed playback checks. Random Songs confirmed playback for ' +
         number(preferred.length) + ' of ' + number(count) + ' songs. No playlist was created.');
-
+    }
   }
 }
 
@@ -114,13 +115,15 @@ function reportSelection(ui, job, confirmed = job.confirmed, sent = job.sent) {
   const waiting = job.creationReady ? 0 : Math.max(0, sent - confirmed);
   ui.progress?.({
     'Songs requested': s.requested ?? job.ids.length, 'Eligible songs': s.eligible,
+    'Artist limit passes': s.passes, 'Songs approved for playback': job.checkPlayback ? job.ids.length : undefined,
     'Songs selected': job.ids.length, 'Requested limit per artist': s.limit, 'Most songs by one artist': s.highest,
     'Ratings read': s.read || 0, 'Songs without a clear rating': s.unknown || 0,
     'Disliked songs skipped': s.disliked || 0, 'Unavailable songs found during playback checks': s.rejected || 0,
     'Playback checks without a result': s.failedChecks || 0, 'Replacements': s.replacements || 0,
     'Songs confirmed': confirmed, 'Songs awaiting a check': waiting,
     'Songs still to add': job.ids.length - confirmed - waiting,
-    'Completed groups': (s.groups || 0) + Number(confirmed > job.confirmed)
+    'Completed groups': s.groups == null && job.confirmed ? undefined :
+      (s.groups || 0) + Number(confirmed > job.confirmed)
   });
 }
 
@@ -252,8 +255,9 @@ export async function finishListeningPlaylist(ui, expectedKey, run = ratingRun()
       job = pending;
       break;
     }
-    ui.progress?.({ 'Songs awaiting a check': pending.sent - confirmed });
-    ui.report('Adding songs to “' + job.title + '”. ' + number(confirmed) + ' of ' + number(ids.length) + ' ready.');
+    ui.report('Adding songs ' + number(confirmed + 1) + ' through ' + number(pending.sent) +
+      ' to “' + job.title + '”. Music confirmed ' + number(confirmed) + ' of ' +
+      number(job.summary?.requested ?? ids.length) + ' requested songs.');
     let reply;
     try {
       reply = await ui.post('browse/edit_playlist', {
@@ -306,8 +310,8 @@ export async function listArtists(ui, minimum = 15) {
   };
   ui.progress?.({ 'Minimum songs per artist': minimum, 'Qualifying artists': result.count, ...missing,
     'Unread playlists': coverage.unread, 'Playlists awaiting refresh': coverage.older, 'Hidden playlist entries': coverage.hidden });
-  ui.record?.('Found ' + number(result.count) + ' qualifying artists. ' + number(result.unassigned) +
-    ' songs had no assigned artist, including ' + number(result.ambiguous) + ' ambiguous credits.');
+  ui.record?.('Found ' + number(result.count) + ' qualifying artists. MMRPGS could not assign ' +
+    number(result.unassigned) + ' songs, including ' + number(result.ambiguous) + ' with ambiguous credits.');
   if (coverage.unread || coverage.older || coverage.incomplete || coverage.hidden || coverage.review) {
     ui.warn?.('List Artists used the saved playlists. Some songs may be missing or out of date.', {
       'Unread playlists': coverage.unread, 'Playlists awaiting refresh': coverage.older,
@@ -386,8 +390,8 @@ export async function subscribeArtists(ui, artists) {
     }
     if (!profileId(artist.id)) {
       result.unlinked++;
-      ui.record?.('Skipped ' + artist.name + ' because the profile link is missing.');
-      ui.warn?.('List Artists skipped a subscription because the artist had no usable profile link.');
+      ui.warn?.('List Artists skipped a subscription because the artist had no usable profile link.', {}, undefined,
+        undefined, 'Skipped ' + artist.name + ' because the profile link is missing.');
       reportSubscriptions();
       continue;
     }
@@ -432,6 +436,8 @@ export async function subscribeArtists(ui, artists) {
       try {
         ui.report('Subscribing to ' + artist.name + '…');
         const reply = await ui.post('subscription/subscribe', { channelIds: [target.channel] }, write);
+        if (reply?.status === 'STATUS_FAILED' && !reply.actions && !reply.onResponseReceivedActions)
+          throw Object.assign(Error('Music refused the subscription.'), {definite:true});
         if (!subscriptionConfirmed(reply, target.channel))
           throw Error('Music did not confirm the subscription.');
       } catch (error) {
@@ -579,7 +585,8 @@ export async function removeDuplicates(ui, choice = null, job = choice?.job) {
     }
     let failure, reply;
     try {
-      ui.report('Removing ' + actions.length + ' extra copies of “' + song + '” from “' + batch.title + '”…');
+      ui.report('Removing ' + actions.length + (actions.length === 1 ? ' extra copy' : ' extra copies') +
+        ' of “' + song + '” from “' + batch.title + '”…');
       reply = await ui.post('browse/edit_playlist', { playlistId: batch.playlist, actions }, write);
     } catch (error) {
       if (error.unsent || error.definite && (error.fatal || error.canceled)) {
@@ -588,6 +595,9 @@ export async function removeDuplicates(ui, choice = null, job = choice?.job) {
       }
       failure = error;
     }
+    if (reply?.status === 'STATUS_FAILED' && !reply.playlistEditResults && !reply.actions &&
+        (!reply.playlistId || reply.playlistId === batch.playlist))
+      failure = Object.assign(Error('Music refused the removal.'), {definite:true});
     if (confirmedRemoval(reply, batch)) {
       // Recording success is separate from sending the request. A disk
       // error must leave the saved request waiting for an explicit check.
@@ -606,6 +616,7 @@ export async function removeDuplicates(ui, choice = null, job = choice?.job) {
         { 'Removals awaiting a check': status.pendingCount + 1 }, failure, undefined,
         'Music did not confirm a removal in “' + batch.title + '” (' + batch.playlist +
         '). MMRPGS saved the exact entries for a check and will not repeat the removal.');
+      ui.progress?.({ 'Removals awaiting a check': status.pendingCount + 1 });
       if (failure?.fatal || failure?.canceled) throw failure;
     }
   }
@@ -622,8 +633,11 @@ function reportDuplicates(ui, status) {
 }
 
 function duplicateSummary(status) {
-  const pending = status.pendingCount ? ' Check ' + number(status.pendingCount) +
-    (status.pendingCount === 1 ? ' unconfirmed removal below.' : ' unconfirmed removals below.') : '';
+  const check = status.pending?.missing ? 'Leave this song alone' :
+    status.pending?.refreshed ? 'Check saved result' : 'Read and check this playlist';
+  const pending = status.pendingCount ? ' Music left ' + number(status.pendingCount) +
+    (status.pendingCount === 1 ? ' removal unconfirmed.' : ' removals unconfirmed.') +
+    ' Review the saved entries below and choose ' + check + '.' : '';
   const skipped = status.skipped ? ' MMRPGS skipped or left unfinished ' + number(status.skipped) +
     (status.skipped === 1 ? ' song.' : ' songs.') + ' Choose Download memo for details.' : '';
   return 'Reviewed ' + number(status.done) + ' of ' + number(status.total) +
@@ -729,6 +743,8 @@ export async function likeSongs(ui, fresh = false, details = false) {
     const cause = ['timeout', 'network', 'invalidJson'].find(key => failure?.metadata?.[key]) ||
       (failure?.fatal ? 'session' : undefined);
     await action(ui, 'liked', { ...attempt, result, now: last, cause, status: failure?.httpStatus });
+    if (result === 'unsent') ui.record?.('Firefox did not send this Like.');
+    if (result === 'refused') ui.record?.('Music refused this Like. The saved position has not changed.');
     if (result === 'liked') ui.record?.('Liked “' + row.title + '” and updated all saved copies.');
     if (result === 'uncertain') held++;
     progress(row.liked + Number(result === 'liked'), row.skipped + Number(result === 'rejected'));
@@ -758,6 +774,9 @@ function controls(ui, tool) {
   const monitor = createImportProgress(ui.el, tool);
   ui.section(tool).append(monitor.panel);
   const e = ui.el;
+  const run = (name, fn, style = '') => e('button', {
+    type: 'button', class: style, 'data-run': true, onclick: () => ui.run(name, fn)
+  }, name);
   return {
     e, monitor,
     card: (...children) => e('div', { class: 'card stack' }, ...children),
@@ -765,20 +784,17 @@ function controls(ui, tool) {
     note: text => e('p', { class: 'muted' }, text),
     link: (name, path) => e('a', { href: 'https://music.youtube.com/' + path,
       target: '_blank', rel: 'noopener noreferrer' }, name),
-    run: (name, fn, style = '') => e('button', {
-      type: 'button', class: style, 'data-run': true, onclick: () => ui.run(name, () => {
-        if (['Create playlist', 'Finish saved playlist', 'Create saved playlist', 'Check this listening playlist',
-          'Check pending subscriptions', 'Start liking songs', 'Resume liking songs'].includes(name)) ui.watch(monitor);
-        return fn();
-      })
-    }, name),
+    run, monitored: (name, fn, style) => run(name, () => {
+      ui.watch(monitor);
+      return fn();
+    }, style),
     field: (name, input) => e('label', {}, name, input),
     input: (type, value, attrs = {}) => e('input', { type, value, ...attrs })
   };
 }
 
 function mountRandom(ui) {
-  const { e, card, row, note, link, run, field, input, monitor } = controls(ui, 'random');
+  const { e, card, row, note, link, run, monitored, field, input } = controls(ui, 'random');
   const title = input('text', 'Music Taste I', { maxlength: 150 });
   const count = input('number', 2000, { min: 1, max: 5000 });
   const percent = input('number', 0.15, { min: '0.01', max: 100, step: '0.01' });
@@ -799,26 +815,22 @@ function mountRandom(ui) {
   const pending = card(), results = e('div', { class: 'stack' }), coverage = note('');
   pending.hidden = true;
   function showResult(result) {
-    const details = [link(result.title, 'playlist?list=' + result.destination),
-      e('p', {}, result.count === 1 ? 'MMRPGS verified the selected song.' :
-        'MMRPGS verified all ' + number(result.count) + ' songs in the saved order.')];
     const s = result.selection;
+    const verified = 'Verified ' + number(result.count) + ' of ' + number(s?.requested ?? result.count) +
+      ' requested songs.' + (s?.highest ? ' The highest count for one artist was ' + number(s.highest) + '.' : '');
+    const details = [link(result.title, 'playlist?list=' + result.destination), e('p', {}, verified)];
+    if (s?.highest > s?.limit)
+      details.push(note('This older selection already exceeded its original limit.'));
     if (s?.disliked) details.push(note('Skipped ' + number(s.disliked) +
       (s.disliked === 1 ? ' song you disliked.' : ' songs you disliked.')));
-    if (s?.eligible) {
-      details.push(note('The highest count for one artist was ' + number(s.highest) + '.' +
-        (s.highest > s.limit ? ' This older selection already exceeded its original limit.' : '') +
-        (s.rejected ? ' Music marked ' + number(s.rejected) + ' unavailable.' : '') +
-        (s.failedChecks ? ' Music gave no playback result for ' + number(s.failedChecks) +
-          (s.failedChecks === 1 ? ' song.' : ' songs.') : '')));
-    }
-    const verified = 'Verified ' + number(result.count) + ' of ' + number(s?.requested ?? result.count) +
-      ' requested songs.' + (s?.highest ? ' Highest count for one artist: ' + number(s.highest) + '.' : '');
-    details[1] = e('p', {}, verified);
+    if (s?.rejected) details.push(note('Music marked ' + number(s.rejected) + ' unavailable.'));
+    if (s?.failedChecks) details.push(note('Music gave no playback result for ' + number(s.failedChecks) +
+      (s.failedChecks === 1 ? ' song.' : ' songs.')));
     results.prepend(card(...details));
-    ui.report('Created “' + result.title + '”. ' + verified + (s?.disliked ? ' Skipped ' + number(s.disliked) + ' disliked.' : ''));
+    ui.report('Created “' + result.title + '”. ' + verified + (s?.disliked ?
+      ' Skipped ' + number(s.disliked) + (s.disliked === 1 ? ' disliked song.' : ' disliked songs.') : ''));
   }
-  const create = run('Create playlist', async () => {
+  const create = monitored('Create playlist', async () => {
     showResult(await createListeningPlaylist(ui, {
       title: title.value, count: count.valueAsNumber, percent: percent.valueAsNumber, checkPlayback: check.checked
     }));
@@ -837,6 +849,7 @@ function mountRandom(ui) {
     const status = await action(ui, 'sampleStatus');
     const { job, unread, older, hidden, incomplete, review, eligible } = status;
     form.hidden = create.hidden = Boolean(job);
+    create.toggleAttribute('data-unavailable', !eligible);
     create.disabled = !eligible;
     pending.hidden = !job;
     pending.replaceChildren();
@@ -863,25 +876,25 @@ function mountRandom(ui) {
     pending.append(e('h2', {}, 'Unfinished playlist · ' + job.title));
     if (!job.unsafe) pending.append(note(number(job.confirmed) + ' of ' +
       number(job.summary?.requested ?? job.ids.length) + ' songs confirmed. ' +
-      (job.summary?.limit ? 'Saved limit per artist: ' + number(job.summary.limit) + '.' : '')));
+      (job.summary?.limit ? 'The saved limit is ' + number(job.summary.limit) + ' per artist.' : '')));
     if (job.unsafe) {
       pending.append(note('The saved destination now conflicts with a collection playlist or another edit. ' +
         'MMRPGS will not add songs to it.'), row(discard));
     } else if (job.destination) {
       pending.append(note('MMRPGS will check the songs already in this playlist, then check ratings before adding the rest. ' +
         'If the order has changed, MMRPGS will keep your selection and stop before adding songs.'),
-        row(run('Finish saved playlist', async () => showResult(await finishListeningPlaylist(ui, job.key)), 'primary'),
+        row(monitored('Finish saved playlist', async () => showResult(await finishListeningPlaylist(ui, job.key)), 'primary'),
           link('Open playlist', 'playlist?list=' + job.destination), discard));
     } else if (job.creationReady) {
       pending.append(note('The creation request did not go through. Random Songs will check ratings again before trying the saved selection.'),
-        row(run('Create saved playlist', async () => showResult(await createSavedPlaylist(ui, job)), 'primary'), discard));
+        row(monitored('Create saved playlist', async () => showResult(await createSavedPlaylist(ui, job)), 'primary'), discard));
     } else {
       const address = input('text', '');
       pending.append(note('Music may have created this playlist. Look for it in YouTube Music. If you find it, ' +
         'paste its address here. MMRPGS will check the name and song order without adding anything. ' +
         'If you are sure the playlist does not exist, discard this selection before starting again.'),
         field('New listening playlist address', address),
-        row(run('Check this listening playlist', async () => {
+        row(monitored('Check this listening playlist', async () => {
           await checkListeningPlaylist(ui, job, address.value);
           ui.report('The playlist matches your selection. Choose Finish saved playlist to finish checking and adding songs.');
         }, 'primary'), discard));
@@ -905,7 +918,7 @@ function artistCoverage(status) {
 }
 
 function mountArtists(ui) {
-  const { e, card, row, note, link, run, field, input, monitor } = controls(ui, 'artists');
+  const { e, card, row, note, link, run, monitored, field, input, monitor } = controls(ui, 'artists');
   const minimum = input('number', 15, { min: 1 });
   const subscribe = e('input', { type: 'checkbox', checked: true });
   const output = card(), summary = e('p'), list = e('div', { class: 'stack' });
@@ -1021,7 +1034,7 @@ function mountArtists(ui) {
     coverage.textContent = artistCoverage(status);
     pending.hidden = !status.pending;
     if (status.pending) {
-      const verify = run('Check pending subscriptions', () => check(status.pending));
+      const verify = monitored('Check pending subscriptions', () => check(status.pending));
       verify.setAttribute('data-recovery', '');
       pending.replaceChildren(
         note('YouTube Music did not confirm ' + number(status.pending) +
@@ -1053,6 +1066,8 @@ function mountDuplicates(ui) {
     ui.report(duplicateSummary(result));
   };
   const start = run('Find duplicates', async () => {
+    monitor.panel.hidden = true;
+    ui.report('Counting repeated songs in your saved collection…');
     const old = await action(ui, 'duplicates');
     if (old && !(await ui.confirm('Restart the search? This clears saved choices and the memo. Removed entries stay removed.'))) return;
     await action(ui, 'duplicatesStart');
@@ -1103,6 +1118,7 @@ function mountDuplicates(ui) {
     coverage.hidden = !coverage.textContent;
     memo.hidden = !status;
     automatic.hidden = !status?.group;
+    start.toggleAttribute('data-unavailable', !collection.usable);
     start.disabled = !collection.usable;
     start.hidden = Boolean(status?.pending);
     start.textContent = status ? 'Restart search' : 'Find duplicates';
@@ -1167,7 +1183,7 @@ function mountDuplicates(ui) {
 }
 
 function mountLikes(ui) {
-  const { e, card, row, note, run, link, monitor } = controls(ui, 'likes');
+  const { e, card, row, note, run, monitored, link, monitor } = controls(ui, 'likes');
   const summary = e('p'), coverage = note(''), review = card();
   let reviewAfter = '';
   review.hidden = true;
@@ -1180,8 +1196,8 @@ function mountLikes(ui) {
       (result.held ? ' See Likes to check for ' + number(result.held) +
         (result.held === 1 ? ' unconfirmed request.' : ' unconfirmed requests.') : ''));
   };
-  const start = run('Start liking songs', () => runLikes(true), 'primary');
-  const resume = run('Resume liking songs', () => runLikes(false), 'primary');
+  const start = monitored('Start liking songs', () => runLikes(true), 'primary');
+  const resume = monitored('Resume liking songs', () => runLikes(false), 'primary');
   const restart = run('Start over', async () => {
     if (await ui.confirm('Replace the saved order and start again? Previous likes stay in place. ' +
       'Like Songs can retry rejected songs. Unconfirmed Likes stay on hold.')) {

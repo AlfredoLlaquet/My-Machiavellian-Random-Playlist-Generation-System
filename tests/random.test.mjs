@@ -567,3 +567,87 @@ test('a conflicting addition reply leaves its exact batch available for a read a
   assert.equal(additions, 1);
   assert.deepEqual(songs, saved.ids);
 });
+
+for (const [artists, percent, maximum, expected] of [[667, 0.15, 3, 2000], [666, 0.15, 3, 1998], [1000, 0.10, 2, 2000]]) {
+  test('a draw from four songs apiece by ' + artists + ' artists at ' + percent + '%', async t => {
+    const catalog = Array.from({length: artists * 4}, (_, i) => {
+      const n = Math.floor(i / 4);
+      const credit = { id: 'UC' + String(n).padStart(22, '0'), name: 'Artist ' + n };
+      return track(i, { artists: i % 4 ? [credit] : [credit, credit] });
+    });
+    const ui = await collection(t, catalog);
+    const { songs, writes, checks } = listeningSession(ui, ids => ratings(ids));
+    const starting = createListeningPlaylist(ui, { title, count: 2000, percent, checkPlayback: false });
+    if (expected < 2000) {
+      await assert.rejects(starting, /1,998 of 2,000.*limit of 3.*artist variety.*No playlist was created/);
+      assert.equal(ui.counts['Songs selected'], 1998);
+      assert.equal(ui.counts['Eligible songs'], 2664);
+      assert.deepEqual([checks, writes], [[], []]);
+      assert.equal(await ui.db('actions.sample'), null);
+      return;
+    }
+    const result = await starting;
+    assert.equal(result.selection.limit, maximum);
+    assert.equal(result.selection.groups, 40);
+    assert.equal(result.selection.read, 2000);
+    assert.equal(writes.length, 40);
+    assert.deepEqual(writes.flat(), songs);
+    assert.equal(new Set(songs).size, expected);
+    const observed = Array(artists).fill(0);
+    for (const id of songs) observed[Math.floor(Number(id) / 4)]++;
+    assert.equal(Math.max(...observed), maximum);
+    assert.equal(result.selection.highest, maximum);
+    assert.equal(ui.counts['Songs confirmed'], expected);
+    assert.equal(ui.counts['Songs awaiting a check'], 0);
+    assert.equal(ui.counts['Songs still to add'], 0);
+  });
+}
+
+test('a late dislike, lost addition and restart cannot spend a place reserved by a later guest credit', async t => {
+  const special = { ...artist, name:'Guest' };
+  const tracks = Array.from({length: 104}, (_, i) => track(i, { artists:[
+    { id:'UC' + String(i).padStart(22,'0'), name:'Singer ' + i }
+  ] }));
+  for (const i of [1, 49, 101]) tracks[i].artists.push(special, special);
+  tracks[102].artists = [{ ...special, id:'MPLA' + special.id, name:'Another spelling' }];
+  const ui = await collection(t, [...tracks, tracks[1]]);
+  const original = tracks.slice(0, 102).map(row => row.id);
+  const job = await ui.db('actions.sampleStart', { title, ids:original, limit:3, requested:102, checkPlayback:true });
+  await ui.db('actions.sampleAdvance', { key:job.key, sequence:job.sequence, destination });
+  const actual = original.slice(0, 50);
+  let lost = false;
+  const calls = [];
+  ui.post = (endpoint, body) => {
+    calls.push(endpoint);
+    if (endpoint === 'browse') return playlist(actual);
+    if (endpoint === 'music/get_queue') {
+      if (lost) throw Error('Temporary rating failure.');
+      return ratings(body.videoIds, original[50]);
+    }
+    if (endpoint === 'player') {
+      assert.equal(body.videoId, tracks[103].id);
+      return {playabilityStatus:{status:'OK'}};
+    }
+    assert.equal(endpoint, 'browse/edit_playlist');
+    assert.equal(body.playlistId, destination);
+    actual.push(...body.actions.map(row => row.addedVideoId));
+    if (!lost) { lost = true; throw Error('Lost edit reply.'); }
+    return { status:'STATUS_SUCCEEDED' };
+  };
+  await assert.rejects(finishListeningPlaylist(ui), /Lost edit reply/);
+  await ui.restart();
+  const saved = await ui.db('actions.sample');
+  assert.equal(saved.summary.limit, 3);
+  assert.equal(saved.summary.replacements, 1);
+  assert.deepEqual([saved.confirmed, saved.sent], [50, 100]);
+  assert.equal(saved.ids[50], tracks[103].id);
+  assert.equal(saved.destination, destination);
+  const completed = await finishListeningPlaylist(ui);
+  assert.equal(completed.selection.highest, 3);
+  assert.deepEqual(actual, saved.ids);
+  assert.equal(actual.filter(id => tracks[Number(id)].artists.some(a => a.name === 'Guest')).length, 3);
+  assert.equal(calls.filter(x => x === 'browse/edit_playlist').length, 2);
+  assert.equal(calls.filter(x => x === 'music/get_queue').length, 3);
+  assert.equal(calls.filter(x => x === 'player').length, 1);
+  assert.equal(ui.counts['Songs without a clear rating'], 2);
+});

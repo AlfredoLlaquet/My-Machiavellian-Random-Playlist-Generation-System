@@ -70,7 +70,8 @@ stay on your computer. Repeat steps 1 through 3 after restarting Firefox.
 
 Read your numbered playlists
 
-For a new collection, choose Refresh entire collection in Collection.
+In Collection, check Allow changes to the collection. For a first
+read, choose Refresh entire collection and confirm your choice.
 MMRPGS recognizes names such as Alfredo's __I__ and Alfredo's __II__.
 Leave Read album credits for List Artists checked to include the credits.
 Reading them can take hours. Clear the checkbox to read them later.
@@ -78,6 +79,10 @@ Reading them can take hours. Clear the checkbox to read them later.
 Already have a collection? MMRPGS uses your saved songs. You can pick up
 unfinished work without starting a new refresh. If an older refresh did
 not save your album choice, choose whether to read credits before resuming.
+A refresh, a playlist address, missing credits and a backup restore all
+need permission and confirmation. Reopening or reconnecting starts
+locked. You can still search, back up, delete a backup or end a refresh.
+
 Back up now is optional. In Database and backups, choose a copy by its
 local date and time. Delete backup permanently removes the selected copy
 after you confirm the filename. The current collection stays in place.
@@ -97,10 +102,29 @@ edit in Add Songs before continuing.
 
 Making a random playlist
 
+Choose Create playlist to request 2,000 distinct songs in a private
+playlist. At 0.15%, each artist can appear on at most three songs,
+including guest appearances. At 0.10%, the maximum is two. Edit either
+field to see the new maximum. If the initial draw cannot meet the limit,
+MMRPGS reports the shortfall and creates no playlist.
+
 Random Songs asks YouTube Music for your ratings before it adds each
 group of songs. It tries to replace songs you disliked. If Music leaves
 out a rating or the check fails, Random Songs keeps the song. You do
 not need to refresh the collection or turn on playback checks.
+
+When Music cannot confirm an addition, choose Finish saved playlist.
+If the creation reply went missing, find the playlist in Music, paste
+its address and choose Check this listening playlist. Create saved
+playlist is available only if the request was refused or never sent.
+
+Following a long run
+
+Add Songs, Random Songs, artist subscriptions, automatic duplicate
+removal and Like Songs show live counts and a private operation log.
+Pause scrolling holds your place while work continues. Show latest
+returns to the newest line. Copy entire log includes the whole run.
+Use the diagnostic report to share an error without private details.
 
 If a playlist fails
 
