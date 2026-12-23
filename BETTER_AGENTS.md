@@ -28,6 +28,9 @@ In this file, the agents must maintain the change history, record the decisions 
 - A Collection button needs permission and specific confirmation if it changes the working collection. Dismissing a dialog preserves the reader’s choices. A separate backup or a saved instruction has different effects. Test keyboard activation and rebuilt buttons.
 - Use the common progress panel for long runs. Measure rates from work in the current session, excluding pauses. Keep full private logs available for copying independently of the visible tail. Exports, logs and reports must never send an edit.
 
+- Keep the README introduction and standard credits intact. Explain each task from the point of view of someone using MMRPGS for the first time. Distinguish the catalog on the computer from the playlists on YouTube Music. Explain consequences before a reader changes an account. Review the prose separately after checking the facts, including the Nerd Section and the bookmarklets.
+- Center each screenshot and its italic caption together. Link to the original WebP and display a matching SVG that embeds those exact bytes with one pixel of space on each side for a gray border (`#9299a1`). When replacing a screenshot, update both files and check the link, alternative text and caption.
+
 ## Change history and decisions
 
 | Date | Change and reason | Where the decision applies |
@@ -101,6 +104,7 @@ In this file, the agents must maintain the change history, record the decisions 
 | 2026-12-23 · 5.3.0 on FreeBSD 15.2 | In `run-xqcsf2bz`, the extracted ZIP passed the Firefox dashboard test. The 65 regular Python tests passed, including upgrades from 5.2.0. | The two FreeBSD desktops cover both release families named in the instructions. These tests use simulated Music replies. They do not exercise a live account. |
 | 2026-12-23 · 5.3.1 | GitHub displayed the selected target when publishing 5.3.0 but created its immutable tag at the previous public commit. The two uploaded files matched the tested build. The source archives and the link to the guide in START-HERE.txt therefore pointed to 5.2.0. | Keep the published tag intact. Use 5.3.1 for the corrected guide link and source. The program differs only in the version checks. Verify the saved release target by reopening the draft before publication. |
 | 2026-12-23 · 5.3.1 verification | All 37 ZIP members matched 5.3.0 after substituting version numbers. Debian 13 passed 232 JavaScript and 65 regular Python tests. The extracted ZIP passed the three Firefox simulations, including an interrupted refresh and Add Songs recovery. | The ZIP digest is `a9e2f98b86774c8b759b2369e322a4a8d0571a9e4efb7b6ff058a04685ee78df`. The 5.3.0 release notes link to the correct source and guide at `c6aef55`. |
+| 2026-12-23 · Documentation | Rewrote the guide after the introduction so readers can follow a task from the first decision through the result, including recovery after an interruption. The technical sections explain the design and separate earlier test results by version. | The README displays all six screenshots in the same format as Llaquet Single File. The original WebP images, captions, software and 5.3.1 downloads stay unchanged. |
 
 ## Repository file map
 
@@ -113,12 +117,12 @@ In this file, the agents must maintain the change history, record the decisions 
 | [IMPROVEMENTS.md](IMPROVEMENTS.md) | Documents improvements to include in future versions. |
 | [README.md](README.md) | Introduces Alfredo’s collection and its literary sources, then covers Firefox installation, the extension, original tools, recovery and the build. |
 | [bsd-first.svg](bsd-first.svg) | Original BSD first badge displayed above the project title. |
-| [screenshots/MMRPGS-ExampleOfACreatedPlaylist.webp](screenshots/MMRPGS-ExampleOfACreatedPlaylist.webp) | Shows the beginning of Music Taste 2026-12-22 in YouTube Music. |
-| [screenshots/MMRPGS-Collection-I.webp](screenshots/MMRPGS-Collection-I.webp) | Shows collection totals and numbered playlists. |
-| [screenshots/MMRPGS-Collection-II.webp](screenshots/MMRPGS-Collection-II.webp) | Shows backups and a search for Queen. |
-| [screenshots/MMRPGS-AddSongs.webp](screenshots/MMRPGS-AddSongs.webp) | Shows the progress panel and log during an import. |
-| [screenshots/MMRPGS-RandomSongs.webp](screenshots/MMRPGS-RandomSongs.webp) | Shows the playlist settings and per-artist limit. |
-| [screenshots/MMRPGS-ListArtists.webp](screenshots/MMRPGS-ListArtists.webp) | Shows the artist list and export controls. |
+| [screenshots/MMRPGS-ExampleOfACreatedPlaylist.webp](screenshots/MMRPGS-ExampleOfACreatedPlaylist.webp) and [bordered preview](screenshots/MMRPGS-ExampleOfACreatedPlaylist.svg) | Show the beginning of Music Taste 2026-12-22 in YouTube Music. |
+| [screenshots/MMRPGS-Collection-I.webp](screenshots/MMRPGS-Collection-I.webp) and [bordered preview](screenshots/MMRPGS-Collection-I.svg) | Show collection totals and numbered playlists. |
+| [screenshots/MMRPGS-Collection-II.webp](screenshots/MMRPGS-Collection-II.webp) and [bordered preview](screenshots/MMRPGS-Collection-II.svg) | Show backups and a search for Queen. |
+| [screenshots/MMRPGS-AddSongs.webp](screenshots/MMRPGS-AddSongs.webp) and [bordered preview](screenshots/MMRPGS-AddSongs.svg) | Show the progress panel and log during an import. |
+| [screenshots/MMRPGS-RandomSongs.webp](screenshots/MMRPGS-RandomSongs.webp) and [bordered preview](screenshots/MMRPGS-RandomSongs.svg) | Show the playlist settings and per-artist limit. |
+| [screenshots/MMRPGS-ListArtists.webp](screenshots/MMRPGS-ListArtists.webp) and [bordered preview](screenshots/MMRPGS-ListArtists.svg) | Show the artist list and export controls. |
 | [mmrpgs.txt](mmrpgs.txt) | Defines technical behavior and maintenance rules for all seven tools, including write targets, storage, recovery, testing, and release checks. |
 | [LICENSE](LICENSE) | Contains the Unlicense dedication and terms used for the software. |
 | [.gitignore](.gitignore) | Excludes generated browser modules and icons, dependencies, local databases, Python caches and temporary builds. |
