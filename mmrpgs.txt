@@ -5,7 +5,7 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-MMRPGS 5.1.0 combines the five Music tools in one Firefox extension.
+MMRPGS 5.2.0 combines the five Music tools in one Firefox extension.
 A local Python 3.11 or newer helper keeps separate SQLite databases
 per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
@@ -405,12 +405,22 @@ The diagnostic report may use fixed labels and numeric counts only.
   next group. Keep the confirmed songs intact. A shorter first
   part of the selection must contain all confirmed songs. Wait 2, 5 and
   10 seconds between rechecks and require the last two results to agree.
-  Stop on hidden, reordered, extra or unidentified songs.
+  If Music returns a successful first page without playlist contents,
+  wait on the same schedule. Repeat only the read of the saved destination.
+  Discard an earlier partial count as evidence for the next comparison.
+  Apply the same rule after creation, on recovery and after the final edit.
+  Preserve the saved job if the reads run out. A denial, account change
+  or cancellation must never start another wait. Stop on hidden, reordered,
+  extra or unidentified songs.
 
   List Artists. Count distinct songs locally by album artist. For Various
   Artists use the first track credit. Keep ambiguous credits separate and
-  label incomplete coverage. Default to a minimum of 15 and subscriptions
-  enabled. Separate processed artists, actual profile checks, missing
+  label incomplete coverage. Start with a minimum of 15 and subscriptions
+  unchecked. Center the checkbox beside the number input. Hidden entries
+  and unassigned songs (including ambiguous names) are counts only. Keep
+  warnings for incomplete discovery, unread or outdated playlists, pending
+  album credits and subscription problems.
+  Separate processed artists, actual profile checks, missing
   links, failures and pending requests. Keep the list available for copying and download during failed
   subscriptions. Confirm subscriptions by profile and reuse earlier
   confirmations. “Check pending subscriptions” reads just those profiles
@@ -665,7 +675,7 @@ For a new version, set matching versions in extension/manifest.json and
 native/host.py. Check the fallback version in extension/connection.js,
 the tests, scripts/package.py, README.md, mmrpgs.txt and BETTER_AGENTS.md.
 Update the packaged instructions, links and module lists. Keep previous
-release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3, 4.0.0 and 5.0.0
+release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0 and 5.1.0
 archives in installers for upgrade tests. Never include a profile,
 private database, credentials or test data in the archive.
 
@@ -709,7 +719,7 @@ and contents of each member. Test the distribution itself every time.
 For changes to the extension, helper or package, run these browser checks
 from the project directory on FreeBSD. Repeat them with the candidate ZIP.
 Extract the entire archive and copy all three scripts into a tests folder
-inside the extracted MMRPGS-5.1.0 folder. Run the same commands from that
+inside the extracted MMRPGS-5.2.0 folder. Run the same commands from that
 folder. Use the extension and helper supplied by the ZIP without rebuilding
 or copying any other program files into the extracted folder.
 
@@ -748,10 +758,12 @@ Music against the local date. Reject an addition to a new playlist,
 restart Firefox and check the saved report. The first Music
 request after restart must be the saved edit, followed by a Like,
 two rating lookups, private listening playlist creation and a read of
-that listening playlist. Reverse the first two ratings. Return HTTP 503
+that listening playlist. Return an HTTP 200 response with no contents
+on the first read. Expect one more read of the same playlist and no
+second creation. Reverse the first two ratings. Return HTTP 503
 for the replacement. Check that the disliked song is skipped, the
 replacement stays, the local ratings agree and no second collection
-scan, artist scan or retry occurred. The dashboard script modifies only
+scan, artist scan or rating retry occurred. The dashboard script modifies only
 its disposable helper to simulate a failed status read, refusal to store a
 report and disconnection. Check keyboard operation, local search, account
 changes and preservation of exports.
@@ -772,7 +784,7 @@ and an interrupted write. Confirm that completed reads and additions
 survive reopening. Check the visible log, clipboard, counters, backup
 selection and deletion with the simulated website.
 
-Verify upgrades from the 3.0.1, 3.0.2, 3.0.3, 4.0.0 and 5.0.0 downloads.
+Verify upgrades from the 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0 and 5.1.0 downloads.
 For each version, use a disposable home with a custom collection folder.
 Save a backup with unfinished work. Follow the README update procedure.
 Check version mismatches, a second account, the album choice or its

@@ -31,12 +31,17 @@ Close any open MMRPGS dashboards before updating. Extract the entire ZIP
 into its own folder. Keep the MMRPGS-{version} folder. Firefox loads the
 extension from there.
 
-On FreeBSD 15.1 you need Firefox and Python with SQLite support. If any
-are missing, run the following command as root in a terminal.
+On FreeBSD and Linux, use Firefox 128 or later and Python 3.11 or later
+with SQLite 3.26 or later. On FreeBSD 15.1, install missing packages
+as root in a terminal.
 
     pkg install firefox python311 py311-sqlite3
 
-Now use your ordinary desktop login. Open a terminal in MMRPGS-{version},
+On Linux, see the Linux section of the README linked below for package
+commands. Use python3 in place of python3.11 below if that is the name
+of your Python 3.11 or newer interpreter.
+
+Use your ordinary desktop login. Open a terminal in MMRPGS-{version},
 the folder containing START-HERE.txt, extension and native. Run
 
     python3.11 native/install.py
@@ -121,10 +126,18 @@ group of songs. It tries to replace songs you disliked. If Music leaves
 out a rating or the check fails, Random Songs keeps the song. You do
 not need to refresh the collection or turn on playback checks.
 
-When Music cannot confirm an addition, choose Finish saved playlist.
+Music can take a moment to show the new playlist. Random Songs waits
+and checks again automatically. If it still cannot verify the songs,
+choose Finish saved playlist later.
 If the creation reply went missing, find the playlist in Music, paste
 its address and choose Check this listening playlist. Create saved
 playlist is available only if the request was refused or never sent.
+
+Listing artists
+
+List Artists counts songs on your computer. To subscribe to artists who
+meet the minimum, select Subscribe to qualifying artists on YouTube Music
+before choosing List artists. The checkbox starts clear.
 
 Following a long run
 

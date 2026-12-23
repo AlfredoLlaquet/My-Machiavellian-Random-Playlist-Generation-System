@@ -47,7 +47,10 @@ test('List Artists counts 15 distinct songs locally with incomplete discovery an
     saved: 1, older: 1, unread: 1, hidden: 2, review: 0, incomplete: true,
     pending: 0, unresolved: 1, waiting: 0
   });
-  assert.equal(ui.warnings.length, 3);
+  assert.deepEqual(ui.warnings, [
+    'List Artists used the saved playlists. Some songs may be missing or out of date.',
+    'Some album credits still need to be read. List Artists used the credits already saved.'
+  ]);
   const all = await listArtists(ui, 1);
   assert.deepEqual(all.artists.map(a => a.count), [15, 1, 1]);
   assert.deepEqual(new Set(all.artists.map(a => a.id)), new Set([channel(1), channel(2), channel(3)]));
@@ -225,4 +228,21 @@ test('subscription results separate refusals from lost replies and count only ac
   assert.equal(counts['New subscriptions'], 1);
   await ui.restart();
   assert.deepEqual((await ui.db('actions.pendingSubscriptions')).map(p => p.id), [channel(2)]);
+});
+
+test('Hidden entries and ambiguous artist credits are counts only, even when both occur', async t => {
+  const ui = await setup(t, [
+    track(1, { name: 'Same name', id: channel(1) }),
+    track(2, { name: 'Same name', id: channel(2) }),
+    track(3, { name: 'Same name' }),
+    track(4, artist(4), { owner: null })
+  ], 184);
+  const counts = {};
+  ui.progress = values => Object.assign(counts, values);
+  const result = await listArtists(ui, 1);
+  assert.equal(result.count, 2);
+  assert.equal(counts['Hidden playlist entries'], 184);
+  assert.equal(counts['Songs without an assigned artist'], 2);
+  assert.equal(counts['Songs with ambiguous artist names'], 1);
+  assert.deepEqual(ui.warnings, []);
 });

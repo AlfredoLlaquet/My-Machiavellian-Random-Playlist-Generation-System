@@ -253,12 +253,22 @@ async function run() {
   await key("Escape");
   await visit("List Artists", "List artists");
   get("#artists input[type=number]").value = "1";
-  get("#artists input[type=checkbox]").checked = false;
+  const subscription = get("#artists input[type=checkbox]");
+  check(!subscription.checked && !subscription.disabled, "Subscriptions must be optional and start unchecked");
+  const middle = element => {
+    const rect = element.getBoundingClientRect();
+    return rect.top + rect.height / 2;
+  };
+  const inputMiddle = middle(get("#artists input[type=number]"));
+  check(Math.abs(inputMiddle - middle(subscription)) < 1 &&
+    Math.abs(inputMiddle - middle(subscription.parentElement)) < 1, "The subscription control is misaligned");
   button("List artists").click();
   await until(() => idle() && button("Download list"), "local artist exports");
   check(get("#artists table").textContent.includes("Test artist"), "Missing confirmed album artist");
   blocked = false;
-  get("#artists input[type=checkbox]").checked = true;
+  check(get("footer").dataset.state === "circle-check" && get("#report-actions").hidden &&
+    message() === "The artist list is ready to copy or download.", "Unexpected warning for a local list");
+  subscription.click();
   button("List artists").click();
   const log = get("#artists-log");
   await until(() => button("Pause scrolling") && message().includes("ZZ profile"), "the last subscription check");

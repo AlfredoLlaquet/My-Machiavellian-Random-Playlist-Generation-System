@@ -88,6 +88,9 @@ class Music(http.server.BaseHTTPRequestHandler):
         elif request == "library continuation":
             assert continuation == ["private-token"]
             data = {"continuationContents": {"gridContinuation": {}}}
+        elif request == "VLPLdraw" and self.server.calls.count(request) == 1:
+            # Music returned HTTP 200 without the new playlist on the first read.
+            data = {"responseContext": {}}
         elif request in ("VLPLsource", "VLPLdraw"):
             identifier = request[2:]
             videos = self.server.draw if identifier == "PLdraw" else [VIDEO, OTHER]
@@ -343,7 +346,7 @@ def make_test_extension(home, site, first, scenario=None):
             checkReport("Tool: Add Songs", "HTTP 403");
             await visit("artists", "List artists");
             get("#artists input[type=number]").value = "1";
-            get("#artists input[type=checkbox]").checked = false;
+            if (get("#artists input[type=checkbox]").checked) throw Error("Subscriptions must start off.");
             button("List artists").click();
             await until(() => get("#artists table")?.textContent.includes("Test artist") &&
               button("Copy list") && button("Download list"));
@@ -439,7 +442,7 @@ def check_browser(home, site, archive, server, first, *, verify_requests=None, t
                     "playlist/create", "browse/edit_playlist", NEXT_ARTIST]
         if not first:
             expected += ["browse/edit_playlist", "like/like", "music/get_queue", "music/get_queue",
-                         "playlist/create", "VLPLdraw"]
+                         "playlist/create", "VLPLdraw", "VLPLdraw"]
         if verify_requests:
             verify_requests(first)
         else:

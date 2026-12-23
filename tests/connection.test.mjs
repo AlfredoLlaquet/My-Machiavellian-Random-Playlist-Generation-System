@@ -223,7 +223,7 @@ test('No write receives a network retry, even after a timeout, a closed tab or a
 });
 
 test('The helper must match before the first database operation. A late reply cannot resolve a lost call', async () => {
-  for (const version of ['3.0.1', '3.0.2', '3.0.3', '4.0.0', '5.0.0', null, '5.1.0']) {
+  for (const version of ['3.0.1', '3.0.2', '3.0.3', '4.0.0', '5.0.0', '5.1.0', null, '5.2.0']) {
     let deliver, disconnect, lost;
     const calls = [], sent = deferred();
     const db = connectDatabase({
@@ -231,14 +231,14 @@ test('The helper must match before the first database operation. A late reply ca
       onDisconnect:{addListener:fn => {disconnect = fn;}},
       postMessage:({id, op, version:current, account}) => {
         calls.push(op);
-        assert.equal(current, '5.1.0');
+        assert.equal(current, '5.2.0');
         assert.equal(account, login);
         if (op === 'helper.version') return deliver({id, ok:!!version, result:{version},
           error:'The helper does not recognize this operation. Check the installed version.'});
         sent.resolve(id);
       }
     }, login, reason => {lost = reason;});
-    if (version !== '5.1.0') {
+    if (version !== '5.2.0') {
       await assert.rejects(db('collection.status'), /native\/install.py/);
       await assert.rejects(db('diagnostics.save'), /native\/install.py/);
       assert.deepEqual(calls, ['helper.version']);
@@ -262,7 +262,7 @@ test('A partial reply cannot confirm a save, cross requests or survive a lost co
       onMessage:{addListener:fn => {deliver = fn;}},
       onDisconnect:{addListener:fn => {disconnect = fn;}},
       postMessage:({id, op}) => {
-        if (op === 'helper.version') return deliver({id, ok:true, result:{version:'5.1.0'}});
+        if (op === 'helper.version') return deliver({id, ok:true, result:{version:'5.2.0'}});
         if (op === 'collection.status') return deliver({id, ok:true, result:'other'});
         sent.resolve(id);
       }
@@ -354,7 +354,7 @@ function nativePort() {
     calls, onMessage:{addListener:fn => {receive = fn;}}, onDisconnect:{addListener:fn => {disconnect = fn;}},
     postMessage:message => {
       calls.push(message);
-      if (message.op === 'helper.version') receive({id:message.id, ...success({version:'5.1.0'})});
+      if (message.op === 'helper.version') receive({id:message.id, ...success({version:'5.2.0'})});
     },
     reply:result => receive({id:calls.at(-1).id, ...success(result)}),
     disconnect:() => disconnect()
@@ -381,7 +381,7 @@ test('Only interrupted local queries can reconnect once, preserving identity and
   second.reply(savedStatus);
   await turn();
   assert.deepEqual(labels(second), ['helper.version', 'collection.status', 'collection.search']);
-  assert.ok(second.calls.every(call => call.account === login && call.version === '5.1.0'));
+  assert.ok(second.calls.every(call => call.account === login && call.version === '5.2.0'));
   assert.deepEqual(second.calls.at(-1).data, {text:'test'});
   second.reply(['fresh']);
   assert.deepEqual(await query, ['fresh']);

@@ -45,6 +45,8 @@ a{color:var(--teal);text-underline-offset:3px;font-weight:600;overflow-wrap:anyw
 .card,.stats{box-shadow:0 2px 3px #29463c04}
 .row{flex-wrap:wrap;gap:10px;overflow-wrap:anywhere}
 .row:has(>label>input[type=number]){align-items:flex-end;gap:16px}
+#artists .row>label:has(>input[type=checkbox]){display:flex;align-items:center;min-height:40px}
+#artists input[type=checkbox]{flex-shrink:0}
 .muted,small{color:var(--muted);font-size:14px}
 p,small,code,.card,td{overflow-wrap:anywhere}
 code{font-size:13px}

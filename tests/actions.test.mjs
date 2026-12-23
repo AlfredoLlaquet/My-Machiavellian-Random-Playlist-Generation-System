@@ -243,10 +243,10 @@ test('artist reports distinguish missing credits, missing links and unconfirmed 
   assert.equal(subscriptions.errors.length, 1);
   assert.equal(subscriptions.unlinked, 1);
   const text = report.render('Finished with warnings');
-  assert.equal(report.warnings, 3);
+  assert.equal(report.warnings, 2);
   assert.match(text, /Songs without an assigned artist: 1/);
   assert.match(text, /Artists without links: 1/);
-  assert.match(text, /could not assign some songs to an artist/);
+  assert.doesNotMatch(text, /could not assign some songs to an artist/);
   assert.match(text, /no usable profile link/);
   assert.match(text, /did not confirm a subscription/);
   assert.doesNotMatch(text, /Private name|Snow|UC[a-c]+/);
@@ -397,3 +397,93 @@ test('stopping before a removal request preserves the keeper and never requires 
   assert.equal((await removeDuplicates(ui)).removed, 1);
 });
 
+
+test('Random Songs waits for missing contents after creation and the last edit without repeating either', async t => {
+  const ui = await setup(t, Array.from({ length: 60 }, (_, i) => song(i)));
+  const destination = [], waits = [], calls = [], messages = [];
+  let reads = 0;
+  ui.delay = ms => waits.push(ms);
+  ui.report = text => messages.push(text);
+  ui.post = (endpoint, body) => {
+    calls.push(endpoint);
+    if (endpoint === 'music/get_queue') return unrated(body.videoIds);
+    if (endpoint === 'playlist/create') {
+      destination.push(...body.videoIds);
+      assert.equal(destination.length, 50);
+      return { playlistId: 'PL_new', actions: [{}, {}] };
+    }
+    if (endpoint === 'browse') {
+      assert.equal(body.browseId, 'VLPL_new');
+      return ++reads % 2 ? { responseContext: {} } : readDestination(destination);
+    }
+    assert.equal(endpoint, 'browse/edit_playlist');
+    assert.equal(body.playlistId, 'PL_new');
+    destination.push(...body.actions.map(a => a.addedVideoId));
+    return succeeded;
+  };
+  const result = await createListeningPlaylist(ui, { ...options, count: 60 });
+  assert.equal(result.count, 60);
+  assert.deepEqual(calls, ['music/get_queue', 'playlist/create', 'browse', 'browse',
+    'music/get_queue', 'browse/edit_playlist', 'browse', 'browse']);
+  assert.deepEqual(waits, [2000, 2000]);
+  assert.ok(messages.some(text => text.includes('make the playlist available')));
+  assert.equal(new Set(destination).size, 60);
+  assert.deepEqual(ui.warnings, []);
+  assert.equal(await ui.db('actions.sample'), null);
+});
+
+test('After missing replies the saved playlist can resume, but only two consecutive matching reads allow a shorter group', async t => {
+  const ui = await setup(t, Array.from({ length: 50 }, (_, i) => song(i)));
+  const waits = [], destination = [];
+  let replies = [{}, {}, {}, {}];
+  ui.delay = ms => waits.push(ms);
+  ui.post = (endpoint, body) => {
+    if (endpoint === 'music/get_queue') return unrated(body.videoIds);
+    assert.equal(endpoint, 'playlist/create');
+    destination.push(...body.videoIds);
+    return { playlistId: 'PL_new' };
+  };
+  const initial = ui.post;
+  ui.post = (endpoint, body) => endpoint === 'browse' ? replies.shift() : initial(endpoint, body);
+  await assert.rejects(createListeningPlaylist(ui, { ...options, count: 50 }), /Finish saved playlist/);
+  assert.deepEqual(waits, [2000, 5000, 10000]);
+  await ui.restart();
+  const saved = await ui.db('actions.sample');
+  assert.equal(saved.destination, 'PL_new');
+  assert.equal(saved.confirmed, 0);
+  assert.equal(saved.sent, 50);
+  assert.deepEqual(saved.ids, destination);
+  const short = readDestination(destination.slice(0, 20));
+  replies = [short, short, {}, short];
+  ui.post = endpoint => {
+    assert.equal(endpoint, 'browse');
+    return replies.shift();
+  };
+  await assert.rejects(finishListeningPlaylist(ui), /not shown/);
+  replies = [{ responseContext: {} }, readDestination(destination)];
+  assert.equal((await finishListeningPlaylist(ui)).count, 50);
+  assert.equal(await ui.db('actions.sample'), null);
+});
+
+test('An explicit refusal stops immediate verification and canceling a wait leaves the saved selection intact', async t => {
+  const ui = await setup(t, [song(1)]);
+  ui.delay = () => assert.fail('A refusal must not start a wait.');
+  ui.post = (endpoint, body) => {
+    if (endpoint === 'music/get_queue') return unrated(body.videoIds);
+    if (endpoint === 'playlist/create') return { playlistId: 'PL_new' };
+    assert.equal(endpoint, 'browse');
+    return { alerts: [{ alertRenderer: { type: 'ERROR' } }] };
+  };
+  await assert.rejects(createListeningPlaylist(ui, { ...options, count: 1 }), /reported a problem/);
+  const saved = await ui.db('actions.sample');
+  let reads = 0;
+  ui.post = endpoint => {
+    assert.equal(endpoint, 'browse');
+    reads++;
+    return {};
+  };
+  ui.delay = () => { throw Object.assign(Error('Canceled'), { canceled: true }); };
+  await assert.rejects(finishListeningPlaylist(ui), { canceled: true });
+  assert.equal(reads, 1);
+  assert.deepEqual(await ui.db('actions.sample'), saved);
+});

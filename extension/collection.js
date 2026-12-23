@@ -92,7 +92,13 @@ export async function readOne(ui, id, label, managedRetry = false) {
       const page = await ui.post(endpoint, body, {...options,managedRetry});
       if (hasErrorAlert(page?.alerts) || page?.error)
         throw new Error('YouTube Music reported a problem with this playlist. Its saved songs are unchanged.');
-      if (!options?.continuation && body.browseId === 'VL' + id) title = titleFromPage(core, page, id);
+      if (!options?.continuation && body.browseId === 'VL' + id) {
+        title = titleFromPage(core, page, id);
+        if (!page.contents && !page.header && !page.alerts && !page.status && !page.playlistId &&
+            !page.continuationContents && !page.responseContext?.mainAppWebResponseContext?.loggedOut)
+          throw Object.assign(new Error('YouTube Music did not return the playlist contents.'),
+            { missingPlaylistContents: true });
+      }
       return page;
     },
     parseRow: renderer => parseMusicRow(renderer, id)

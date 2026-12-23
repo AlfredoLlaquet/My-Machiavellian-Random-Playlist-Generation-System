@@ -190,16 +190,29 @@ async function verifyOrder(ui, job, manual = false) {
   // The listening playlist is a new destination outside the numbered
   // collection. A retry may see a partial batch when a response was lost.
   validateListeningPlaylist(job, true);
-  let previous;
+  let previous, waitingForContents = false;
   for (const delay of [0, 2000, 5000, 10000]) {
     if (delay) {
-      ui.report('Waiting ' + delay / 1000 + ' seconds before checking the playlist order again.');
+      ui.report(waitingForContents ?
+        'Waiting for YouTube Music to make the playlist available. Checking again in ' + delay / 1000 + ' seconds…' :
+        'Waiting ' + delay / 1000 + ' seconds before checking the playlist order again.');
       await ui.delay(delay);
     }
     await ui.checkpoint();
     const label = 'Checking the order in “' + job.title + '”';
     ui.report(label + '…');
-    const { rows, count, title, owned } = await readOne(ui, job.destination, label);
+    let playlist;
+    try {
+      playlist = await readOne(ui, job.destination, label);
+    } catch (error) {
+      if (!error.missingPlaylistContents) throw error;
+      // An unreadable reply cannot confirm a shorter group or authorize an edit.
+      previous = undefined;
+      waitingForContents = true;
+      continue;
+    }
+    waitingForContents = false;
+    const { rows, count, title, owned } = playlist;
     ui.progress?.({ 'Songs found in the new playlist': rows.length });
     if ((title && title !== job.title) || (manual && (!owned || !title)))
       throw Error('Check the playlist name and address. MMRPGS could not identify the new playlist safely.');
@@ -215,6 +228,8 @@ async function verifyOrder(ui, job, manual = false) {
     previous = rows.length;
     ui.report('Waiting for YouTube Music to show the songs in “' + job.title + '”…');
   }
+  if (waitingForContents && !manual)
+    throw Error('YouTube Music still hasn’t returned the playlist contents. Your selection is saved. Choose Finish saved playlist later.');
   if (manual) throw Error('Music has not shown the saved songs yet. Check this listening playlist later.');
   throw Error('Music has not shown the last confirmed songs yet. Use Finish saved playlist later.');
 }
@@ -312,7 +327,7 @@ export async function listArtists(ui, minimum = 15) {
     'Unread playlists': coverage.unread, 'Playlists awaiting refresh': coverage.older, 'Hidden playlist entries': coverage.hidden });
   ui.record?.('Found ' + number(result.count) + ' qualifying artists. MMRPGS could not assign ' +
     number(result.unassigned) + ' songs, including ' + number(result.ambiguous) + ' with ambiguous credits.');
-  if (coverage.unread || coverage.older || coverage.incomplete || coverage.hidden || coverage.review) {
+  if (coverage.unread || coverage.older || coverage.incomplete || coverage.review) {
     ui.warn?.('List Artists used the saved playlists. Some songs may be missing or out of date.', {
       'Unread playlists': coverage.unread, 'Playlists awaiting refresh': coverage.older,
       'Hidden playlist entries': coverage.hidden
@@ -321,7 +336,6 @@ export async function listArtists(ui, minimum = 15) {
   if (coverage.unresolved || coverage.waiting)
     ui.warn?.('Some album credits still need to be read. List Artists used the credits already saved.',
       { 'Albums without credits': coverage.unresolved, 'Album checks remaining': coverage.waiting });
-  if (result.unassigned) ui.warn?.('List Artists could not assign some songs to an artist.', missing);
   const artists = [];
   while (artists.length < result.count) {
     await ui.checkpoint();
@@ -938,7 +952,7 @@ function artistCoverage(status) {
 function mountArtists(ui) {
   const { e, card, row, note, link, run, monitored, field, input, monitor } = controls(ui, 'artists');
   const minimum = input('number', 15, { min: 1 });
-  const subscribe = e('input', { type: 'checkbox', checked: true });
+  const subscribe = e('input', { type: 'checkbox', autocomplete: 'off' });
   const output = card(), summary = e('p'), list = e('div', { class: 'stack' });
   const coverage = note(''), pending = card(), recheck = e('div', { role: 'status' });
   let result, namesakes, page = 0;
@@ -1008,7 +1022,7 @@ function mountArtists(ui) {
     display(0);
     summary.textContent = '';
     if (!doSubscribe) {
-      ui.report('The artist list is ready to copy or download. No subscriptions were requested.');
+      ui.report('The artist list is ready to copy or download.');
       return;
     }
     let totals;
@@ -1067,7 +1081,7 @@ function mountArtists(ui) {
     card(coverage, row(field('Minimum songs per artist', minimum),
       e('label', {}, subscribe, ' Subscribe to qualifying artists on YouTube Music')),
       note('Count each song once for the album artist. On Various Artists albums the first track artist receives credit. ' +
-        'Clear the checkbox to make the list entirely on this computer. Raising the minimum leaves existing subscriptions in place.'),
+        'Leave the checkbox clear to make the list entirely on this computer. Raising the minimum leaves existing subscriptions in place.'),
       row(run('List artists', generate, 'primary'))),
     pending, recheck, output
   );
