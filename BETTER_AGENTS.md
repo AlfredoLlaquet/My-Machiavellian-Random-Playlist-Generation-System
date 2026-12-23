@@ -95,10 +95,12 @@ In this file, the agents must maintain the change history, record the decisions 
 | 2026-12-23 · Debian 13 | All 30 database tests passed on QEMU desktop `run-pfi0vvp0` using Python 3.13.5 and SQLite 3.46.1. Saving 1,534,500 songs took 1,002.92 seconds. Saving 153,450 album credits took 2,038.66 seconds. The largest sampled album reply occupied 1,030 bytes. | Reopening after 340 playlists and resuming the last took 0.093 seconds, 41 SQL statements and fewer than 18,100 SQLite instructions. The reply used 45,530 bytes. The local draws of 2,000, 2,000 and 5,000 songs took 3.501, 0.562 and 1.266 seconds. Listing 10,000 artists took 2.306 seconds. |
 | 2026-12-23 · 5.3.0 | Alfredo wants the status bar to show the current operation and its result. A warning about one artist could appear below the next artist. Record recoverable problems in logs and reports. Keep actual waits, counts, next steps and critical errors visible. | The shared dashboard applies this rule to Collection and all five tools. Add Songs can add songs while reading releases. Call the draft an unfinished Add Songs operation. Keep Resume additions for a finished search with queued songs. |
 | 2026-12-23 · README | Keep the BSD first statement and badge above the title. The introductory example uses 25 playlists. The historical account still describes 20. Caption all six screenshots and keep the original bookmarklets at the end of the Nerd Section. | Use the original images. Keep the bookmarklet installers and prior downloads unchanged. |
+| 2026-12-23 · 5.3.0 on Linux | Debian 13 passed 232 JavaScript tests and 65 regular Python tests, including upgrades from 5.2.0. All 30 database tests passed with the large case enabled. Firefox 153.5.1 ESR passed all three simulations from source and from the extracted ZIP. | The [README](README.md#what-the-tests-covered) records the measurements for 1,534,500 songs and 153,450 album credits. The tests used a simulated Music site and disposable accounts. |
+| 2026-12-23 · 5.3.0 distribution | The first FreeBSD 14.5 desktop stopped before testing. On the second desktop, `run-olhetiwk`, Node.js 20.20.2 and 24.24.0 reproduced the seven original installers and the same 37-file ZIP as Linux. | The ZIP digest is `a1db72cf447329f1cb07b4f01225b7c68cedccea5c0ddf48608522866436aac8`. GitHub rendered the BSD first badge and six captioned screenshots. |
 
 ### Verification in progress for 5.3.0
 
-The local build passed 232 JavaScript tests and 65 regular Python tests including upgrades from 5.2.0. The optional scale test runs separately. FreeBSD 14.5 Quarterly desktop `run-11warb6q` is ready. Check the source and extracted ZIP in Firefox, verify both Node.js builds and repeat on FreeBSD 15.2. Record the results, verify the documentation and publish the checked archive and checksum before promotion.
+Firefox 162.0.2 on FreeBSD 14.5 passed the dashboard and two-session tests from the ZIP. Finish checking the refresh, source and offline tests, then verify FreeBSD 15.2. Record the results, verify the documentation and publish the checked archive and checksum before promotion.
 
 ## Repository file map
 
@@ -138,7 +140,7 @@ The local build passed 232 JavaScript tests and 65 regular Python tests includin
 | [extension/background.js](extension/background.js) | Opens the dashboard for the selected Music tab. |
 | [extension/record.svg](extension/record.svg) | Supplies the extension icon. |
 | [extension/app.html](extension/app.html), [extension/app.css](extension/app.css) | Lay out the dashboard, keyboard-accessible controls, progress area and navigation. |
-| [extension/app.js](extension/app.js) | Connects the panels, displays progress, warnings and errors, opens and exports reports, and handles pause, resume, cancel and Esc. |
+| [extension/app.js](extension/app.js) | Connects the panels, displays progress and errors, records warnings in the log, opens and exports reports, and handles pause, resume, cancel and Esc. |
 | [extension/diagnostics.js](extension/diagnostics.js) | Records counts, warning summaries and the structure of Music replies. Uses the fixed messages generated in `extension/report-messages.js`. |
 | [extension/music.js](extension/music.js) | Uses the selected Music account in the tab and checks every requested operation. |
 | [extension/connection.js](extension/connection.js) | Coordinates Music request timing, checks for contradictory edit results and reassembles large replies from the helper. Excludes rating checks and edits from automatic retries. |

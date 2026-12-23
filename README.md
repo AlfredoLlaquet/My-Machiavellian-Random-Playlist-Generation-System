@@ -485,7 +485,9 @@ For a new version, update [the manifest](extension/manifest.json) and [the helpe
 
 ### What the tests covered
 
-MMRPGS 5.2.0 passed 232 JavaScript tests and 65 regular Python tests on FreeBSD 15.1 under QEMU. The tests used Python 3.11.18 with Node.js 20.20.2 and 24.24.0. Both builds produced the same 36-file ZIP and SHA-256 checksum. The seven standalone installers are unchanged.
+MMRPGS 5.3.0 passed 232 JavaScript tests and 65 regular Python tests on Debian 13. The seven standalone installers are unchanged.
+
+The dashboard test interrupts Add Songs during a delayed artist lookup, checks the **Unfinished Add Songs operation** panel and discards the unfinished work. The browser tests also check that the status bar reports progress without displaying routine warnings. Recoverable problems still appear in the operation log and diagnostic report.
 
 In a separate trial with the 5.2.0 ZIP, a simulated Music site supplied 35 clear ratings for the first 50 songs and left 15 unclear. It accepted all 50 songs when Random Songs created a 2,000-song playlist. The first request for the new playlist succeeded but returned no contents. Random Songs waited two seconds and read the same playlist again. It confirmed the first 50 songs, added the other 39 groups and verified all 2,000 songs in order. It created just one playlist.
 
@@ -495,7 +497,7 @@ In a separate trial with the 5.2.0 ZIP, a simulated Music site supplied 35 clear
 
 [List Artists](tests/artists.test.mjs) kept the list available when a profile could not be read. [Delete Duplicates](tests/duplicates.test.mjs) kept the second copy of a song in one playlist, lost the reply to the removal request and checked the result without sending another deletion. [Like Songs](tests/likes.test.mjs) preserved the order and remaining wait after a restart. Starting over left unconfirmed Likes on hold.
 
-The [Collection tests](tests/extension.test.mjs) check what happens if the account, selection or backup changes before a confirmed operation can start. The [upgrade tests](tests/test_database.py) install the archived helpers in disposable home directories. Upgrades from 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0 and 5.1.0 preserved the custom collection folder, backup and unfinished work. The helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
+The [Collection tests](tests/extension.test.mjs) check what happens if the account, selection or backup changes before a confirmed operation can start. The [upgrade tests](tests/test_database.py) install the archived helpers in disposable home directories. Upgrades from 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0 and 5.2.0 preserved the custom collection folder, backup and unfinished work. The helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
 
 The Firefox tests use a simulated Music website on the same computer, disposable home directories and fresh Firefox profiles. A temporary copy of the extension points to the simulation, opens the dashboard at startup and loads a script to operate its controls. These tests exercise the real browser and local storage. They cannot establish how the live website will respond.
 
@@ -503,7 +505,7 @@ The Firefox tests use a simulated Music website on the same computer, disposable
 - [The dashboard test](tests/firefox_dashboard.py) checks that a new date updates only an untouched playlist name. In List Artists, it checks that the subscription box starts unchecked and lines up with the number field. Hidden entries and ambiguous credits leave the local list ready to copy or download without a warning. The test tries all eight protected Collection buttons while locked, dismisses their prompts and confirms each operation with Enter. It also checks the six independent controls, switches accounts, restores a backup and resumes the saved refresh. While subscriptions are running, the test copies and downloads the list after a failed profile check and copies the full log while scrolling is paused. It compares the final 300 visible lines with the end of the full copy and checks the diagnostic report for private details.
 - [The unattended refresh](tests/firefox_refresh.py) presents 424 library entries with 322 numbered playlists. Three playlist reads fail, and the next playlist has 3,300 entries. Album reading begins with 319 playlists saved. The first 24 album reads fail too. The test expects 321 playlists saved, including two recoveries. After restart it expects silence until **Resume refresh**, then just the outstanding playlist and its album. The test uses a real clock and a short simulated service delay. It does not run overnight by default.
 
-All three tests passed with the 5.2.0 source and the extracted ZIP in Firefox 162.0.2 on the FreeBSD 15.1 QEMU desktop. The browser profiles and test collections used a temporary memory file system. The first 671 refresh requests took 315.1 seconds from source and 311.1 seconds from the ZIP. After a restart, **Resume refresh** needed just two requests, taking 3.4 and 5.3 seconds respectively. Each run finished with 322 playlists and 321 album credits.
+All three tests passed with the 5.3.0 source and the extracted ZIP in Firefox 153.5.1 ESR on Debian 13. With the ZIP, the first 671 refresh requests took 120.7 seconds. After a restart, **Resume refresh** needed just two more requests and took 0.7 seconds. Both runs finished with 322 playlists and 321 album credits.
 
 In tests of 5.0.0 and 5.1.0 on FreeBSD, the UFS file system sometimes changed the metadata timestamp just after the helper saved a backup. If MMRPGS says a newly saved backup changed, it leaves the backup in place. Check the current list and the filename before trying again.
 
@@ -512,6 +514,8 @@ In tests of 5.0.0 and 5.1.0 on FreeBSD, the UFS file system sometimes changed th
 ```sh
 MMRPGS_SCALE_TEST=1 python3 -m unittest discover -s tests -p test_database.py
 ```
+
+MMRPGS 5.3.0 passed all 30 database tests on Debian 13 with Python 3.12.16. Saving the playlists took 47.85 seconds. Saving the album credits took 42.72 seconds. Reopening the collection and resuming the last playlist took 0.003 seconds. The completed database occupied 821,366,784 bytes.
 
 MMRPGS 5.2.0 passed all 30 database tests on Debian 13 under QEMU with Python 3.13.5 and SQLite 3.46.1. The helper saved the playlists in 1,002.92 seconds and their album credits in 2,038.66 seconds. Reopening the database after 340 playlists and resuming the last one took 0.093 seconds. The helper returned 45,530 bytes without scanning all the songs. The completed database occupied 821,366,784 bytes.
 
