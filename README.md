@@ -13,11 +13,11 @@
 
 Created and directed by **Alfredo Llaquet-Alsina**. Implemented by **ChatGPT**.
 
-When you shuffle one of your 25 YouTube Music playlists, you’ve already ruled out the other 24.
+_When you shuffle one of your 25 YouTube Music playlists, you’ve already ruled out the other 24._
 
-**MMRPGS** is a Firefox extension that lets you treat any number of specially named YouTube Music playlists as a single music collection. You can generate a random playlist from your entire collection, decide how many songs you want to hear and limit how many times any particular artist can appear.
+**MMRPGS** is a Firefox extension that lets you treat any number of specially named YouTube Music playlists as a single music collection. You can generate a random playlist from your entire collection, decide how many songs you want to hear, and limit how many times the same artist can appear.
 
-You can also expand your collection by adding the missing songs of the artists you choose, list the artists in your collection and count their songs, subscribe to their channels, remove duplicate songs and mark songs as liked.
+You can also expand your collection by adding the missing songs of any artists you choose (which can be new to the collection), as well as list the artists in your collection and count their songs, subscribe to their channels, remove duplicate songs, and mark songs as liked.
 
 MMRPGS keeps a catalog of your collection on your computer. The music stays on YouTube Music. Even if your collection contains millions of songs spread across hundreds of playlists, you don’t have to read all those playlists again every time you want to listen to something different.
 
