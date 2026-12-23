@@ -485,7 +485,7 @@ For a new version, update [the manifest](extension/manifest.json) and [the helpe
 
 ### What the tests covered
 
-MMRPGS 5.3.0 passed 232 JavaScript tests and 65 regular Python tests on Debian 13. The seven standalone installers are unchanged.
+MMRPGS 5.3.0 passed 232 JavaScript tests and 65 regular Python tests on FreeBSD 14.5 and Debian 13. On the FreeBSD QEMU desktop, Node.js 20.20.2 and 24.24.0 produced the same 37-file ZIP as the Linux build. The seven standalone installers are unchanged.
 
 The dashboard test interrupts Add Songs during a delayed artist lookup, checks the **Unfinished Add Songs operation** panel and discards the unfinished work. The browser tests also check that the status bar reports progress without displaying routine warnings. Recoverable problems still appear in the operation log and diagnostic report.
 
@@ -505,7 +505,9 @@ The Firefox tests use a simulated Music website on the same computer, disposable
 - [The dashboard test](tests/firefox_dashboard.py) checks that a new date updates only an untouched playlist name. In List Artists, it checks that the subscription box starts unchecked and lines up with the number field. Hidden entries and ambiguous credits leave the local list ready to copy or download without a warning. The test tries all eight protected Collection buttons while locked, dismisses their prompts and confirms each operation with Enter. It also checks the six independent controls, switches accounts, restores a backup and resumes the saved refresh. While subscriptions are running, the test copies and downloads the list after a failed profile check and copies the full log while scrolling is paused. It compares the final 300 visible lines with the end of the full copy and checks the diagnostic report for private details.
 - [The unattended refresh](tests/firefox_refresh.py) presents 424 library entries with 322 numbered playlists. Three playlist reads fail, and the next playlist has 3,300 entries. Album reading begins with 319 playlists saved. The first 24 album reads fail too. The test expects 321 playlists saved, including two recoveries. After restart it expects silence until **Resume refresh**, then just the outstanding playlist and its album. The test uses a real clock and a short simulated service delay. It does not run overnight by default.
 
-All three tests passed with the 5.3.0 source and the extracted ZIP in Firefox 153.5.1 ESR on Debian 13. With the ZIP, the first 671 refresh requests took 120.7 seconds. After a restart, **Resume refresh** needed just two more requests and took 0.7 seconds. Both runs finished with 322 playlists and 321 album credits.
+All three tests passed with the 5.3.0 source and the extracted ZIP in Firefox 162.0.2 on FreeBSD 14.5 and Firefox 153.5.1 ESR on Debian 13. The first 671 refresh requests from the ZIP took 225.3 seconds on the FreeBSD QEMU desktop and 120.7 seconds on Debian. The simulated website delayed each reply by 0.01 seconds on FreeBSD and 0.25 seconds on Debian. After a restart, **Resume refresh** needed just two more requests. Each run finished with 322 playlists and 321 album credits.
+
+On the FreeBSD 15.2 QEMU desktop, the extracted ZIP also passed the dashboard test in Firefox 162.0.2. All 65 regular Python tests passed there, including the upgrade from 5.2.0.
 
 In tests of 5.0.0 and 5.1.0 on FreeBSD, the UFS file system sometimes changed the metadata timestamp just after the helper saved a backup. If MMRPGS says a newly saved backup changed, it leaves the backup in place. Check the current list and the filename before trying again.
 

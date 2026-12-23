@@ -97,10 +97,8 @@ In this file, the agents must maintain the change history, record the decisions 
 | 2026-12-23 · README | Keep the BSD first statement and badge above the title. The introductory example uses 25 playlists. The historical account still describes 20. Caption all six screenshots and keep the original bookmarklets at the end of the Nerd Section. | Use the original images. Keep the bookmarklet installers and prior downloads unchanged. |
 | 2026-12-23 · 5.3.0 on Linux | Debian 13 passed 232 JavaScript tests and 65 regular Python tests, including upgrades from 5.2.0. All 30 database tests passed with the large case enabled. Firefox 153.5.1 ESR passed all three simulations from source and from the extracted ZIP. | The [README](README.md#what-the-tests-covered) records the measurements for 1,534,500 songs and 153,450 album credits. The tests used a simulated Music site and disposable accounts. |
 | 2026-12-23 · 5.3.0 distribution | The first FreeBSD 14.5 desktop stopped before testing. On the second desktop, `run-olhetiwk`, Node.js 20.20.2 and 24.24.0 reproduced the seven original installers and the same 37-file ZIP as Linux. | The ZIP digest is `a1db72cf447329f1cb07b4f01225b7c68cedccea5c0ddf48608522866436aac8`. GitHub rendered the BSD first badge and six captioned screenshots. |
-
-### Verification in progress for 5.3.0
-
-Firefox 162.0.2 on FreeBSD 14.5 passed the dashboard and two-session tests from the ZIP. Finish checking the refresh, source and offline tests, then verify FreeBSD 15.2. Record the results, verify the documentation and publish the checked archive and checksum before promotion.
+| 2026-12-23 · 5.3.0 on FreeBSD | FreeBSD 14.5 passed all 232 JavaScript tests with each Node.js version. Python 3.11.18 passed the 65 regular tests. Firefox 162.0.2 passed all three simulations from source and from the extracted ZIP. | In `run-olhetiwk`, refresh made 671 requests in 253.2 seconds from source and 225.3 seconds from the ZIP. Resuming took two requests in 5.5 and 4.2 seconds respectively. Both runs ended with 322 playlists and 321 album credits. |
+| 2026-12-23 · 5.3.0 on FreeBSD 15.2 | In `run-xqcsf2bz`, the extracted ZIP passed the Firefox dashboard test. The 65 regular Python tests passed, including upgrades from 5.2.0. | The two FreeBSD desktops cover both release families named in the instructions. These tests use simulated Music replies. They do not exercise a live account. |
 
 ## Repository file map
 
