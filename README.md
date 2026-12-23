@@ -544,16 +544,16 @@ The Firefox tests use a simulated Music website on the same computer, disposable
 
 All three tests passed with the 5.2.0 source and the extracted ZIP in Firefox 162.0.2 on the FreeBSD 15.1 QEMU desktop. The browser profiles and test collections used a temporary memory file system. The first 671 refresh requests took 315.1 seconds from source and 311.1 seconds from the ZIP. After a restart, **Resume refresh** needed just two requests, taking 3.4 and 5.3 seconds respectively. Each run finished with 322 playlists and 321 album credits.
 
-On the FreeBSD test desktop’s UFS file system, the metadata timestamp sometimes changed just after the helper saved a backup. This also happened in 5.0.0. If MMRPGS says a newly saved backup changed, it leaves the backup in place. Check the current list and the filename before trying again.
+In tests of 5.0.0 and 5.1.0 on FreeBSD, the UFS file system sometimes changed the metadata timestamp just after the helper saved a backup. If MMRPGS says a newly saved backup changed, it leaves the backup in place. Check the current list and the filename before trying again.
 
 [The separate scale test](tests/test_database.py) saves 1,534,500 synthetic songs in 341 playlists, reopens the collection before the final playlist and processes 153,450 album credits. It measures two 2,000-song selections, one 5,000-song selection and a local list of 10,000 artists. Those operations exclude Firefox, network requests and playlist creation. To repeat the test, allow several gigabytes of free disk space and run the following command.
 
 ```sh
-MMRPGS_SCALE_TEST=1 python3.11 -m unittest discover -s tests -p test_database.py
+MMRPGS_SCALE_TEST=1 python3 -m unittest discover -s tests -p test_database.py
 ```
 
-In the 5.1.0 test on Debian 13 under QEMU, the helper saved the playlists in 1,792.63 seconds and their album credits in 3,464.17 seconds. Reopening the database after 340 playlists and resuming the last one took 0.112 seconds. The helper returned 45,540 bytes without scanning all the songs. The completed database occupied 821,366,784 bytes.
+MMRPGS 5.2.0 passed all 30 database tests on Debian 13 under QEMU with Python 3.13.5 and SQLite 3.46.1. The helper saved the playlists in 1,002.92 seconds and their album credits in 2,038.66 seconds. Reopening the database after 340 playlists and resuming the last one took 0.093 seconds. The helper returned 45,530 bytes without scanning all the songs. The completed database occupied 821,366,784 bytes.
 
-After reopening, selecting 2,000 songs at 0.20% took 11.731 seconds on the first draw and 4.739 seconds on the next. Selecting 5,000 songs at 1% took 8.627 seconds. Listing 10,000 artists took 4.174 seconds. These timings measure local work on an emulated desktop. Checking ratings and creating a playlist on Music take additional time.
+After reopening, selecting 2,000 songs at 0.20% took 3.501 seconds on the first draw and 0.562 seconds on the next. Selecting 5,000 songs at 1% took 1.266 seconds. Listing 10,000 artists took 2.306 seconds. These timings measure local work on an emulated desktop. Checking ratings and creating a playlist on Music take additional time.
 
-After one more song was added, the collection held 1,534,501 songs. Two more draws each returned 2,000 distinct songs. An independent count found 1,813 artists with at most three songs each at 0.15%, and 1,833 artists with at most two each at 0.10%.
+An earlier test with 5.1.0 added one more song, bringing the total to 1,534,501. Two more draws each returned 2,000 distinct songs. An independent count found 1,813 artists with at most three songs each at 0.15%, and 1,833 artists with at most two each at 0.10%.
