@@ -98,7 +98,7 @@ MMRPGS keeps a catalog of your collection on your computer. The music stays on Y
 
 MMRPGS comes in two parts. The Firefox extension gives you a dashboard where you can choose artists, make playlists and browse your collection. A small Python program, called the *helper*, keeps the catalog on your computer. Firefox starts the helper for you whenever you open the dashboard.
 
-You’ll install the helper once for each version of MMRPGS. Firefox loads the extension as a temporary add-on, so you’ll need to [load it again](#open-mmrpgs-each-time-you-start-firefox) whenever you restart Firefox. Your catalog and any unfinished work will be waiting for you.
+You’ll install the helper once for each version of MMRPGS. Firefox loads the extension as a temporary add-on, so you’ll need to [load it again](#open-mmrpgs-each-time-you-start-firefox) whenever you restart Firefox and you what to use MMRPGS. Your catalog and any unfinished work will be waiting for you.
 
 If you’ve already installed an earlier version, go straight to [Update an existing installation](#update-an-existing-installation).
 
