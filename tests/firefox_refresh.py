@@ -50,11 +50,10 @@ async function run() {
   window.confirm = text => text.includes("also read album credits");
   await until(() => button(start));
   const message = get("#message");
-  const notice = get("#running-warning");
-  let sawSeparateWarning = false;
+  let sawProgress = false;
   new MutationObserver(() => {
-    if (message.textContent.includes("3,300 entries read") && !notice.hidden &&
-        /playlist 34 of 322/i.test(notice.textContent)) sawSeparateWarning = true;
+    if (message.textContent.includes("3,300 entries read") && !get("#running-warning") &&
+        get("footer").dataset.state === "activity") sawProgress = true;
   }).observe(message, {childList:true});
   if (!FIRST_RUN) {
     if (!get("#collection").textContent.includes("321 of 322") || !button("Latest diagnostic report"))
@@ -64,9 +63,10 @@ async function run() {
   button(start).click();
   await until(() => get("#process").hidden && button(FIRST_RUN ? "Resume refresh" : "Refresh entire collection"));
   if (FIRST_RUN) {
-    if (!sawSeparateWarning || !message.textContent.includes("321 of 322") ||
+    if (!sawProgress || /warning/i.test(message.textContent) || get("footer").dataset.state !== "circle-check" ||
+         !message.textContent.includes("321 of 322") ||
         !message.textContent.includes("Resume refresh") || !button("View report"))
-      throw Error("Missing progress, warning or recovery action. " + message.textContent);
+      throw Error("Missing progress, completion counts or recovery action. " + message.textContent);
     button("View report").click();
     const text = get("#report-text").value;
     if (!text.includes("Playlists saved: 321") || !text.includes("Playlists recovered: 2") ||

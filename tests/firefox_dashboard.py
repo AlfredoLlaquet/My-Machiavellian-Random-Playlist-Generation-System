@@ -155,22 +155,22 @@ async function run() {
     await key("Tab");
     check(!option.checked && document.activeElement === button("Refresh entire collection"), "Keyboard navigation failed");
     await confirmOnce("Refresh entire collection", ["all numbered playlists", "hours", "leave album credits for later"]);
-    const warning = get("#running-warning");
-    await until(() => !warning.hidden && warning.textContent.includes("Waiting for YouTube Music"), "a shared service wait");
+    const waiting = () => message().startsWith("Waiting for YouTube Music");
+    await until(() => waiting() && get("footer").dataset.state === "activity", "a shared service wait");
     check(document.activeElement === button("Pause") && !button("Add Songs") && !button("Resume refresh"),
       "Stale controls available while refreshing");
     await key("Enter");
     await until(() => message().startsWith("Paused."), "a paused wait");
-    check(button("Resume") && warning.hidden, "The waiting message remained active while paused");
+    check(button("Resume") && !waiting() && get("footer").dataset.state === "pause", "The waiting message remained active while paused");
     await key("Escape");
     await key("Enter");
-    await until(() => button("Pause") && !warning.hidden, "a resumed wait");
+    await until(() => button("Pause") && waiting(), "a resumed wait");
     await key("Tab");
     check(document.activeElement === button("Cancel"), "Cancel was not reachable");
     await key("Enter");
     await until(() => idle() && button("Resume refresh"), "the saved refresh");
     check(document.activeElement === button("Resume refresh") && message().includes("Resume refresh")
-      && !message().includes("Waiting") && warning.hidden, "Wrong recovery action after cancellation");
+      && !message().includes("Waiting") && get("footer").dataset.state === "circle-stop", "Wrong recovery action after cancellation");
     check((await inspectReport()).includes("HTTP 429"), "Missing service interruption");
     await switchMusicAccount("other");
     sessionStorage.setItem("testPhase", "changed");
@@ -289,6 +289,8 @@ async function run() {
   const live = copied;
   await post("finish-profile");
   await until(() => idle(), "the subscription summary");
+  check(get("footer").dataset.state === "circle-check" && !/warning/i.test(message()) &&
+    button("View report"), "Failed profiles changed the completion status or hid diagnostics");
   check(previous === log.value && button("Show latest"), "Scrolling resumed without permission");
   button("Copy entire log").click();
   check(copied.startsWith(live) && copied.split("\\n").at(-1).includes("already subscribed"), "Final log line");
@@ -299,6 +301,21 @@ async function run() {
     check(get('#artists [data-count="' + label + '"]').textContent === expected, "Wrong " + label);
   const report = await inspectReport();
   check(!/Solo [0-9]|ZZ profile|UC[A-Z]{22}|v[0-9]{10}|https?:|\\/tmp\\//.test(report), "Private details leaked from the log");
+  await visit("Add Songs", "Add missing songs");
+  get("#import-artists").value = "UC" + "Q".repeat(22);
+  button("Add missing songs").click();
+  await until(() => message().startsWith("Waiting for YouTube Music"), "a delayed artist lookup");
+  button("Cancel").click();
+  await until(() => idle() && button("Resume Add Songs"), "an interrupted Add Songs operation");
+  check(get("#imports").innerText.includes("Unfinished Add Songs operation") &&
+    button("Discard unfinished operation") && message().includes("Resume Add Songs"),
+    "Missing Add Songs recovery instructions");
+  const confirmDiscard = window.confirm;
+  window.confirm = text => text.includes("songs already added");
+  button("Discard unfinished operation").click();
+  window.confirm = confirmDiscard;
+  await until(() => idle() && button("Add missing songs"), "discarding the unfinished operation");
+  await visit("List Artists", "List artists");
   await post("disconnect");
   button("List artists").click();
   await until(() => button("Reconnect"), "a disconnected helper");
@@ -389,7 +406,7 @@ class Dashboard(Music):
             if self.server.calls.count(LIBRARY) > 1:
                 cards.append({"gridPlaylistRenderer": {"title": {"simpleText": "Alfredo's __II__"}, "playlistId": "PLthree"}})
             data = {"contents": {"gridRenderer": {"items": cards}}}
-        elif name == "VLPLtwo" and self.server.calls.count(name) == 1:
+        elif (name == "VLPLtwo" and self.server.calls.count(name) == 1) or name == "UC" + "Q" * 22:
             self.send_response(429)
             self.send_header("Retry-After", "90")
             self.end_headers()
@@ -465,7 +482,7 @@ def main():
             assert server.calls[:4] == [LIBRARY, "VLPLone", "VLPLtwo", "VLPLtwo"], server.calls
             assert server.calls[4:8] == [LIBRARY, "VLPLthree", "VLPLone", "VLPLone"], server.calls
             assert sorted(server.calls[8:10]) == ["MPRE_compilation", "MPRE_credits"], server.calls
-            assert server.calls[10:] == [ARTIST, LAST], server.calls
+            assert server.calls[10:] == [ARTIST, LAST, "UC" + "Q" * 22], server.calls
             assert len(list((home / "MMRPGS").glob("*/MMRPGS.sqlite"))) == 1
         finally:
             server.shutdown()

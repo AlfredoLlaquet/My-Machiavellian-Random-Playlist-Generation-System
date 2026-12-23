@@ -72,9 +72,7 @@ footer .row{flex-shrink:0}
 .status{flex:1;min-width:0;overflow-wrap:anywhere;max-height:26vh;overflow:auto}
 #message{font-variant-numeric:tabular-nums}
 #report-storage{width:100%;font-weight:600}
-#running-warning{margin-top:5px;color:#724219;background:#fff9ec;border-left:3px solid #bc7835;padding:4px 9px}
 footer[data-state=circle-x]{color:var(--red);background:#fff3ee}
-footer[data-state=triangle-alert]{color:#724219;background:#fff9ec}
 #latest-report{background:transparent;text-align:left;padding:6px 0;color:#ffe0c1;border:0;text-decoration:underline;text-underline-offset:3px;font-size:13px}
 #diagnostic{width:min(840px,94vw);padding:22px;border:1px solid var(--line);border-radius:14px;color:var(--ink)}
 #diagnostic::backdrop{background:#102e2db3}

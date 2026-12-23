@@ -847,6 +847,8 @@ test('A request for 340 artists keeps all useful catalogs when 292 have missing 
   const edits = [], warnings = [], operations = [];
   let playlists = 0, releaseReads = 0, lookups = 0, firstEdit;
   ui.warn = text => warnings.push(text);
+  const log = [];
+  ui.record = text => log.push(text);
   ui.report = text => operations.push(text);
   ui.post = async (endpoint, body) => {
     const id = body.browseId;
@@ -888,6 +890,10 @@ test('A request for 340 artists keeps all useful catalogs when 292 have missing 
   assert.equal(last.remaining, 0);
   assert.equal(operations.filter(s => s.startsWith('Reading releases for')).length, 340);
   assert.equal(warnings.filter(s => s.includes('individual missing links')).length, 1);
+  assert.equal(log.filter(s => s.includes('Missing release links')).length, 292);
+  assert.ok(log.some(s => s.startsWith('Skipped ')));
+  assert.ok(!operations.some(s => /Missing release links|^Skipped |warning/i.test(s)));
+  assert.match(operations.at(-1), /340 songs.*Skipped names, artist pages or releases: 4/);
   assert.equal((await ui.db('imports.status')).scan, null);
 });
 

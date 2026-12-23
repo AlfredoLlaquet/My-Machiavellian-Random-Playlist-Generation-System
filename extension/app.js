@@ -30,7 +30,6 @@ const sections = byId('sections');
 const dialog = byId('diagnostic');
 const actions = byId('report-actions');
 const storageNotice = byId('report-storage');
-const notice = byId('running-warning');
 const newReport = title => createReport(tools.find(tool => tool[0] === active)[1], title, environment);
 function preview() {
   byId('preview-actions').lastChild.textContent = '';
@@ -95,20 +94,14 @@ async function saveReport(text, finished = true) {
 function warn(message, facts, reason, earlierDiscovery, privateMessage) {
   if (!current || disconnected) return;
   current.log.warn(message, facts, reason, earlierDiscovery);
-  // The dashboard can identify a playlist. The shareable report must never name it.
-  const display = privateMessage || message;
-  current.monitor?.record(display);
-  current.waiting = !!facts?.['Wait in seconds'];
-  current.monitor?.wait(current.waiting);
-  notice.hidden = current.finishing || current.canceled || (current.waiting && current.paused);
-  if (notice.textContent !== display) notice.textContent = display;
+  // Private details belong in the operation log, never in the shared report or status bar.
+  current.monitor?.record(privateMessage || message);
   // A refresh may run for hours. Save the first warning before reading further.
   if (current.log.warnings === 1) void saveReport(current.log.render('In progress with warnings'), false);
 }
 const refreshers = [];
 const sleep = n => new Promise(resolve => setTimeout(resolve, n));
 function show(message, state) {
-  if (state === 'circle-x' || state === 'circle-check') notice.hidden = true;
   byId('message').textContent = message;
   byId('signal').src = 'icons/' + state + '.svg';
   const footer = document.querySelector('footer');
@@ -174,7 +167,7 @@ async function checkpoint() {
   while (current?.paused && !current.canceled && !disconnected) {
     if (!current.pauseReached) {
       current.pauseReached = true;
-      show('Paused. Resume continues this operation. Cancel stops it and keeps completed changes.', 'triangle-alert');
+      show('Paused. Resume continues this operation. Cancel stops it and keeps completed changes.', 'pause');
     }
     await sleep(120);
   }
@@ -190,15 +183,26 @@ async function delay(ms) {
 }
 async function waitForMusic(ms) {
   const job = current;
-  const warning = notice.textContent;
+  if (!job) return delay(ms);
+  // Several reads can be waiting at once. Restore the latest activity when the last one resumes.
+  const seconds = Math.ceil(ms / 1000);
+  const wait = {message: 'Waiting for YouTube Music. MMRPGS will try again in ' + seconds +
+    (seconds === 1 ? ' second.' : ' seconds.')};
+  job.waits.add(wait);
+  job.monitor?.wait(true);
+  showActivity(job);
   try { await delay(ms); }
   finally {
-    if (job?.waiting && current === job && notice.textContent === warning) {
-      job.waiting = false;
-      job.monitor?.wait(false);
-      notice.hidden = true;
+    job.waits.delete(wait);
+    if (job === current && !disconnected && !job.finishing) {
+      job.monitor?.wait(job.waits.size > 0);
+      showActivity(job);
     }
   }
+}
+function showActivity(job) {
+  if (job.paused || job.canceled || disconnected || job.finishing) return;
+  show(job.waits.values().next().value?.message || job.detail, 'activity');
 }
 function report(message) {
   if (disconnected) return;
@@ -206,7 +210,8 @@ function report(message) {
     current.detail = message;
     current.monitor?.record(message);
   }
-  if (!current?.paused && !current?.canceled) show(message, current ? 'activity' : 'circle-check');
+  if (current) showActivity(current);
+  else show(message, 'circle-check');
 }
 function recoveryControl(job) {
   if (sections.hidden) return;
@@ -247,9 +252,9 @@ async function run(title, action) {
   if (current || disconnected || updating || sections.hidden) return;
   const origin = document.activeElement;
   const keyboard = sections.contains(origin) && origin.matches(':focus-visible');
-  const job = current = {title, detail:'', canceled:false, paused:false, log:newReport(title)};
+  const job = current = {title, detail:'', waits:new Set(), canceled:false, paused:false, log:newReport(title)};
   const unlock = lockControls();
-  actions.hidden = storageNotice.hidden = notice.hidden = true;
+  actions.hidden = storageNotice.hidden = true;
   byId('pause').textContent = 'Pause';
   byId('pause').disabled = byId('stop').disabled = false;
   byId('process').hidden = false;
@@ -261,7 +266,6 @@ async function run(title, action) {
     catch (reason) { failure = reason; }
     if (disconnected) return;
     job.finishing = true;
-    notice.hidden = true;
     byId('pause').disabled = byId('stop').disabled = true;
     show('Updating the dashboard from your saved collection…', 'activity');
     try { await refresh(); }
@@ -275,11 +279,11 @@ async function run(title, action) {
       if (stale) {
         await saveReport(log.render('Failed', stale));
         show(result + ' ' + stale.message + ' Choose Reload saved progress to update the controls.', 'circle-x');
-      } else if (log.warnings) {
-        await saveReport(log.render(failure ? 'Stopped with warnings' : 'Finished with warnings'));
-        if (!disconnected) show(result + ' ' + log.warnings.toLocaleString('en-US') +
-          (log.warnings === 1 ? ' warning recorded.' : ' warnings recorded.'), 'triangle-alert');
-      } else show(result, failure ? 'triangle-alert' : 'circle-check');
+      } else {
+        if (log.warnings)
+          await saveReport(log.render(failure ? 'Stopped with warnings' : 'Finished with warnings'));
+        if (!disconnected) show(result, failure ? 'circle-stop' : 'circle-check');
+      }
     }
   } finally {
     const problem = failure || stale || (disconnected && new Error('The local helper disconnected.'));
@@ -293,7 +297,7 @@ async function run(title, action) {
     job.monitor?.finish(problem, byId('message').textContent);
     current = null;
     byId('reload-controls').disabled = sections.inert = false;
-    byId('process').hidden = notice.hidden = true;
+    byId('process').hidden = true;
     unlock();
     // Leave focus alone if the reader moved elsewhere during the operation.
     if (job.returnFocus && !dialog.open) {
@@ -308,17 +312,15 @@ byId('pause').onclick = () => {
   current.paused = !current.paused;
   current.monitor?.pause(current.paused);
   current.pauseReached = false;
-  if (current.waiting) notice.hidden = current.paused;
   byId('pause').textContent = current.paused ? 'Resume' : 'Pause';
-  show(current.paused ? 'Pausing after outstanding requests finish. Choose Resume to continue.' : current.detail,
-    current.paused ? 'triangle-alert' : 'activity');
+  if (current.paused) show('Pausing after outstanding requests finish. Choose Resume to continue.', 'pause');
+  else showActivity(current);
 };
 byId('stop').onclick = () => {
   if (!current || current.finishing || current.canceled) return;
   current.canceled = true;
   current.monitor?.record('Cancel requested. Waiting for outstanding requests.');
   current.paused = false;
-  notice.hidden = true;
   byId('pause').disabled = byId('stop').disabled = true;
   show('Stopping after the current request…', 'activity');
 };
@@ -333,7 +335,7 @@ byId('open-source').onclick = async event => {
   }
   catch {
     await browser.tabs.create({url:'https://music.youtube.com/'});
-    if (!current && !disconnected) show('The original Music tab is unavailable. Close this dashboard and open MMRPGS from the new Music tab.', 'triangle-alert');
+    if (!current && !disconnected) show('The original Music tab is unavailable. Close this dashboard and open MMRPGS from the new Music tab.', 'circle-x');
   }
 };
 document.addEventListener('keydown', event => {

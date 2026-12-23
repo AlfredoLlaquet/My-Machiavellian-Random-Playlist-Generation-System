@@ -377,7 +377,7 @@ for (const includeAlbums of [true,false]) {
     for (const item of items.slice(322)) item.gridPlaylistRenderer.title = {simpleText:'Other music'};
     const requests = [], albumAttempts = new Map(), messages = [], warnings = [];
     let firstBatch, restarted = false;
-    const log = createReport('Collection','Refresh entire collection',{app:'5.2.0'});
+    const log = createReport('Collection','Refresh entire collection',{app:'5.3.0'});
     ui.progress = facts => log.progress(facts);
     ui.report = text => messages.push({text,warning:warnings.at(-1)});
     ui.warn = (message,facts,error,details,display) => {

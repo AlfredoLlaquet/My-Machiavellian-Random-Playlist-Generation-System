@@ -182,7 +182,7 @@ export async function scanArtists(ui, request, replace, writer) {
   const {core} = reader;
   let scan = request === undefined ? (await ui.db('imports.status')).scan
     : await ui.db('imports.start', {inputs: core.parseInputs(request), replace});
-  if (!scan) throw problem('There is no unfinished artist scan.');
+  if (!scan) throw problem('There is no unfinished Add Songs operation.');
   const job = scan.id;
   const now = () => ui.now?.() ?? Date.now();
   const failures = new Map();
@@ -267,18 +267,18 @@ export async function scanArtists(ui, request, replace, writer) {
           delete result.error;
         }
         if (!previous) ui.warn?.(reasons[stage], {}, error);
-        if (result.error) ui.report(result.error + (retry ? ' Add Songs will try again automatically.' :
+        if (result.error) ui.record?.(result.error + (retry ? ' Add Songs will try again automatically.' :
           ' Add Songs will keep the other results.'));
       }
     }
     if (!result.error) failures.delete(key);
-    if (result.warning) ui.report(result.warning);
+    if (result.warning) ui.record?.(result.warning);
     if (result.missingLinks || result.unreadableTracks) {
       if (!notedOmissions)
         ui.warn?.('Add Songs kept the readable entries and skipped individual missing links or tracks.');
       notedOmissions = true;
-      if (result.missingLinks) ui.report(label + ' · Missing release links: ' + format(result.missingLinks) + '.');
-      if (result.unreadableTracks) ui.report(label + ' · Unreadable tracks: ' + format(result.unreadableTracks) + '.');
+      if (result.missingLinks) ui.record?.(label + ' · Missing release links: ' + format(result.missingLinks) + '.');
+      if (result.unreadableTracks) ui.record?.(label + ' · Unreadable tracks: ' + format(result.unreadableTracks) + '.');
     }
     scan = await ui.db('imports.stage', {job, stage, item, ...result});
     if (stage === 'artist' && !result.error) {
@@ -292,9 +292,11 @@ export async function scanArtists(ui, request, replace, writer) {
       }
       const title = result.title && result.title !== item ? result.title + ' (' + item + ')' : item;
       const outcome = result.warning ? (result.rows.length ? 'Kept partial results for ' : 'Skipped ') : 'Read ';
-      ui.report(outcome + title + ' · ' + format(result.rows.length) +
+      const summary = outcome + title + ' · ' + format(result.rows.length) +
         (result.rows.length === 1 ? ' usable track · ' : ' usable tracks · ') +
-        songCount(scan.newlyFound) + ' new to this request.');
+        songCount(scan.newlyFound) + ' new to this request.';
+      if (result.warning) ui.record?.(summary);
+      else ui.report(summary);
     }
     reportScan();
     while (core.artistPages.size > 128) core.artistPages.delete(core.artistPages.keys().next().value);
@@ -329,7 +331,7 @@ export async function scanArtists(ui, request, replace, writer) {
         after = channel;
         if (failures.get('artist:' + channel)?.pass === pass) continue;
         const name = byRoute.get(channel);
-        if (!name) throw problem('The selected artist has changed. Start another artist scan.');
+        if (!name) throw problem('The selected artist has changed. Start a new Add Songs operation.');
         const albums = new Set();
         artistName = name;
         // Never reinterpret a failed database operation or an uncertain
@@ -444,7 +446,7 @@ export async function scanArtists(ui, request, replace, writer) {
     reportScan();
     if (failures.size || scan.undecided) {
       const action = scan.undecided ? 'Choose the artists to include and select Save choices and continue.'
-        : 'Choose Resume artist scan to continue.';
+        : 'Choose Resume Add Songs to continue.';
       ui.report('Progress saved. ' + format(scan.found) + ' distinct songs so far. ' +
         format(failures.size) + ' reads unfinished. ' + format(scan.undecided) + ' choices left. ' + action);
       return null;
@@ -453,11 +455,11 @@ export async function scanArtists(ui, request, replace, writer) {
   await ui.checkpoint();
   const last = await ui.db('imports.finish', {job});
   if (!last) {
-    ui.report('Artist scan complete and saved. Check the previous edit in Add Songs, then choose Resume artist scan.');
+    ui.report('Add Songs saved the new results. Check the previous edit in Add Songs, then choose Resume Add Songs.');
     return null;
   }
   reportAdditions(ui, last);
-  ui.report('Artist scan saved. ' + songCount(last.remaining) + ' to add.');
+  ui.report('Add Songs saved the results. ' + songCount(last.remaining) + ' to add.');
   return writer ? addFromCatalog(ui, last.id, writer) : last;
 }
 
@@ -545,12 +547,15 @@ async function sendBatches(ui, request, writer, limit) {
         const access = [403,404,410].includes(refusal.httpStatus) ?
           ' Check that the last destination is still editable in YouTube Music.' : '';
         refusal.message = 'YouTube Music refused the last group of songs (HTTP ' + refusal.httpStatus + '). ' +
-          'Add Songs saved the artist scan and kept ' + songCount(last.remaining) + ' in the queue.' + access +
+          'Add Songs saved the results and kept ' + songCount(last.remaining) + ' in the queue.' + access +
           ' Choose Resume additions to try again.';
         throw refusal;
       }
       ui.report('MMRPGS added ' + songCount(last.added) + ' and found ' + songCount(last.existing) +
-        ' already in the collection.' + (last.remaining ?
+        ' already in the collection.' +
+        (last.artistsPartial ? ' Incomplete artist catalogs: ' + format(last.artistsPartial) + '.' : '') +
+        (last.skipped ? ' Skipped names, artist pages or releases: ' + format(last.skipped) + '.' : '') +
+        (last.remaining ?
           ' Choose Resume additions to continue with the remaining ' + songCount(last.remaining) + '.' : ''));
       return last;
     }
@@ -579,7 +584,7 @@ async function sendBatches(ui, request, writer, limit) {
       ui.progress?.({'Edits needing verification': 0});
       if (creating && error.definite && error.httpStatus && !error.fatal && !error.unsent && !error.canceled)
         error.message = 'YouTube Music refused to create the playlist (HTTP ' + error.httpStatus + '). ' +
-          'Your progress is saved. Choose ' + (request.streaming ? 'Resume artist scan' : 'Resume additions') +
+          'Your progress is saved. Choose ' + (request.streaming ? 'Resume Add Songs' : 'Resume additions') +
           ' to try again or Use a playlist you created manually.';
       if (creating || error.unsent || error.fatal || error.canceled ||
           ![400, 403, 404, 410, 413].includes(error.httpStatus)) throw error;
@@ -634,7 +639,7 @@ export async function checkSavedAdditions(ui, last, pending) {
     (found ? 'The song is in this playlist.' : 'The song is missing from this playlist.') :
     'MMRPGS found ' + format(found) + ' of the ' + pending.ids.length + ' songs in the last batch.';
   ui.report(result + ' ' + songCount(next.remaining) + ' left to add.' +
-    (status.scan?.id === last.id ? ' Choose Resume artist scan to continue.' :
+    (status.scan?.id === last.id ? ' Choose Resume Add Songs to continue.' :
       next.remaining ? ' ' + (status.canAdd ? 'Choose Resume additions to continue.' : waitingForCollection(status)) : ''));
 }
 
@@ -667,7 +672,7 @@ export function mountImports(application) {
   async function begin(last) {
     if (last?.remaining && !await ui.confirm('Once the new scan finishes and any unconfirmed edit is resolved, ' +
         'the new list will replace the ' + format(last.remaining) + ' songs waiting to be added. ' +
-        'Add Songs may begin adding songs while reading releases. Songs already added will stay. Start the new scan?')) return;
+        'Add Songs may begin adding songs while reading releases. Songs already added will stay. Start a new Add Songs operation?')) return;
     await runImport(() => addMissingSongs(ui, request.value, last?.id));
   }
 
@@ -698,7 +703,7 @@ export function mountImports(application) {
 
   function scanCard(scan, inputs, issues, pending) {
     const job = scan.id;
-    const panel = card(el('h2', {}, scan.finishedReading ? 'Artist scan complete' : 'Unfinished artist scan'),
+    const panel = card(el('h2', {}, scan.finishedReading ? 'New results ready' : 'Unfinished Add Songs operation'),
       el('p', {}, format(scan.resolved) + ' of ' + format(scan.requested) + ' names and IDs processed. ' +
           format(scan.artistsRead) + ' artists and ' + format(scan.releasesRead) + ' releases read. ' +
           format(scan.found) + ' distinct songs saved' + (scan.finishedReading ? '.' : ' so far.')));
@@ -712,7 +717,7 @@ export function mountImports(application) {
     if (scan.finishedReading) {
       panel.append(el('p', {}, pending ?
         'Check the previous edit below. MMRPGS will keep both scans until you decide which songs to add.' :
-        'Choose Resume artist scan to use these songs. MMRPGS will replace the previous list without reading these artists again.'));
+        'Choose Resume Add Songs to use these songs. MMRPGS will replace the previous list without reading these artists again.'));
       if (scan.found) panel.append(savedSongs(scan));
     }
     const decisions = [];
@@ -741,12 +746,12 @@ export function mountImports(application) {
     const actions = row();
     if (pending?.job !== job) {
       if (!scan.finishedReading || !pending) {
-        actions.append(button(scan.undecided ? 'Save choices and continue' : 'Resume artist scan', resume, 'primary'));
+        actions.append(button(scan.undecided ? 'Save choices and continue' : 'Resume Add Songs', resume, 'primary'));
       }
-      actions.append(button(scan.finishedReading ? 'Discard new scan' : 'Discard unfinished scan', async () => {
-        if (await ui.confirm('Discard this request and its waiting songs? Songs already added and the previous scan will stay.')) {
+      actions.append(button(scan.finishedReading ? 'Discard new results' : 'Discard unfinished operation', async () => {
+        if (await ui.confirm('Discard this Add Songs operation and its waiting songs? MMRPGS will keep the songs already added and the results of your previous request.')) {
           await ui.db('imports.discard', {job});
-          ui.report('Artist scan discarded.');
+          ui.report('Add Songs operation discarded. Songs already added remain in your collection.');
         }
       }, 'danger'));
     }
@@ -765,7 +770,7 @@ export function mountImports(application) {
         await ui.db('imports.use', {job, id});
       }
       const status = await ui.db('imports.status');
-      ui.report('Destination saved. ' + (status.scan?.id === job ? 'Choose Resume artist scan to continue.' : status.canAdd ? 'Choose Resume additions to continue.' : waitingForCollection(status)));
+      ui.report('Destination saved. ' + (status.scan?.id === job ? 'Choose Resume Add Songs to continue.' : status.canAdd ? 'Choose Resume additions to continue.' : waitingForCollection(status)));
     }));
   }
 
@@ -825,7 +830,7 @@ export function mountImports(application) {
           await ui.db('imports.rejected', {job, token: pending.token});
           const current = await ui.db('imports.status');
           ui.report('The creation attempt has been cleared. ' +
-            (current.scan?.id === job ? 'Choose Resume artist scan to continue.' : current.canAdd ? 'Choose Resume additions to try again.' : waitingForCollection(current)));
+            (current.scan?.id === job ? 'Choose Resume Add Songs to continue.' : current.canAdd ? 'Choose Resume additions to try again.' : waitingForCollection(current)));
         })));
     }
   }

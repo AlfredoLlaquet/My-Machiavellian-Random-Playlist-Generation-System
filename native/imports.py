@@ -88,7 +88,7 @@ def same_job(job, data):
 
 
 def start(db, data, scan, last):
-    require(not scan, "Finish or discard the unfinished artist scan first.")
+    require(not scan, "Finish or discard the unfinished Add Songs operation first.")
     require(not last or not last["remaining"] or data.get("replace") == last["id"],
             "There are still songs to add from the previous request.")
     entries = data.get("inputs")
@@ -563,7 +563,7 @@ def handle(db, op, data):
             "SELECT input,channel,included FROM import_choices ORDER BY name,channel LIMIT 100 OFFSET ?",
             (data.get("offset", 0),))]
     if op == "forget":
-        require(not scan, "Finish or discard the current artist scan before changing saved choices.")
+        require(not scan, "Finish or discard the current Add Songs operation before changing saved choices.")
         if data.get("name"):
             db.db.execute("DELETE FROM import_choices WHERE name=?", (data["name"].lower(),))
         else:

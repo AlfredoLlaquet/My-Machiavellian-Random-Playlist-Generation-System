@@ -226,13 +226,11 @@ def make_test_extension(home, site, first, scenario=None):
         }
         async function run() {
           await until(() => !get("#sections").hidden && !get("#sections").inert);
-          let warnedWhileReading = false, copied;
+          let warningInStatus = false, copied;
           if (FIRST_RUN) {
-            const notice = get("#running-warning");
             new MutationObserver(() => {
-              if (!get("#process").hidden && !notice.hidden && notice.textContent.includes("next page"))
-                warnedWhileReading = true;
-            }).observe(notice, {childList:true});
+              if (/next page|warnings? recorded/i.test(get("#message").textContent)) warningInStatus = true;
+            }).observe(get("#message"), {childList:true});
             const allow = [...document.querySelectorAll("#collection label")].find(node =>
               node.textContent.includes("Allow changes to the collection")).querySelector("input");
             const refresh = get("#collection button.primary");
@@ -267,10 +265,9 @@ def make_test_extension(home, site, first, scenario=None):
             return text;
           }
           if (FIRST_RUN) {
-            if (!warnedWhileReading || !get("#running-warning").hidden)
-              throw Error("The refresh did not display the warning while reading playlists.");
-            if (get("footer").dataset.state !== "triangle-alert" || get("#report-actions").hidden)
-              throw Error("An incomplete list needs a visible warning and diagnostic controls.");
+            if (warningInStatus || get("#running-warning") || get("footer").dataset.state !== "circle-check")
+              throw Error("A recoverable problem displaced the activity or completion message.");
+            if (get("#report-actions").hidden) throw Error("Diagnostic controls are missing.");
             const expected = checkReport("Playlists found: 424","Numbered playlists: 1","gridContinuation",
               "items missing","HTTP 200","Playlists saved: 1");
             let downloaded;

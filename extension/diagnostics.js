@@ -273,7 +273,7 @@ export function createReport(tool, operation, environment) {
   const started = new Date();
   const totals = new Map(), recent = [], warnings = new Map();
   // Several album reads can be in flight. Another reply may arrive before
-  // the failed read finishes saving its status and displaying a warning.
+  // the failed read finishes saving its status and recording a warning.
   const failedRequests = new WeakMap();
   let requests = 0, failures = 0, warningCount = 0, lastDatabaseCall = '', lastFailure = '';
   let stage = operation === 'Connect to the collection' ? stages.dashboard : stages.starting;

@@ -21,7 +21,7 @@ FILES = [
 ]
 FILES.extend(f"extension/icons/{name}.svg" for name in (
     "library", "list-plus", "shuffle", "users", "copy-minus", "heart",
-    "activity", "circle-check", "circle-x", "triangle-alert",
+    "activity", "circle-check", "circle-x", "pause", "circle-stop",
 ))
 START = """MMRPGS {version} for Firefox
 
@@ -32,8 +32,8 @@ into its own folder. Keep the MMRPGS-{version} folder. Firefox loads the
 extension from there.
 
 On FreeBSD and Linux, use Firefox 128 or later and Python 3.11 or later
-with SQLite 3.26 or later. On FreeBSD 15.1, install missing packages
-as root in a terminal.
+with SQLite 3.26 or later. On a supported release of FreeBSD 14.x or 15.x, open a
+terminal as root and install any missing packages.
 
     pkg install firefox python311 py311-sqlite3
 
@@ -103,8 +103,8 @@ Add Songs keeps usable entries when a link or track is missing. The progress
 panel shows how many songs Music has confirmed. Copy entire log includes
 the whole current run, including artist and playlist names.
 
-To finish a stopped request from an earlier version, choose Resume artist
-scan. Add Songs reuses the saved releases and compares the songs with
+To finish a stopped request from an earlier version, choose Resume Add
+Songs. Add Songs reuses the saved releases and compares the songs with
 your local collection. For a completed scan with songs still waiting,
 choose Resume additions. If Music may have accepted an edit, check that
 edit in Add Songs before continuing.
@@ -161,7 +161,7 @@ unfinished playlists and continues any requested credits. Read missing
 album credits works separately without reading playlists. End refresh
 discards the remaining refresh instructions and keeps completed results.
 
-After a warning or error, choose View report. To share the report, use
+When View report appears, select it to see diagnostic details. Use
 Copy diagnostic report or Save diagnostic report as a text file. MMRPGS
 sends nothing automatically. Latest diagnostic report opens the last
 report saved for this account.

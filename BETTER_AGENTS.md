@@ -93,6 +93,12 @@ In this file, the agents must maintain the change history, record the decisions 
 | 2026-12-23 · 5.2.0 builds and upgrades | FreeBSD 15.1 Quarterly QEMU desktop `run-nylibdy9` used Python 3.11.18 and SQLite 3.54.1. Both Node.js 20.20.2 and 24.24.0 passed 232 JavaScript tests and 65 regular Python tests. The scale test runs separately on Linux. Upgrade checks now include 5.1.0. | Both builds reproduced the original seven HTML installers and the same 36-file ZIP. Its SHA-256 digest is `2961c9b7e8f2f404e82e2ed3b2e268f56560478f9ea26e884e15e57373e850f5`. |
 | 2026-12-23 · Firefox 162.0.2 | All three Firefox checks passed with the source and again with the extracted ZIP on the FreeBSD desktop. The 671 requests took 315.1 and 311.1 seconds respectively. The two remaining reads after restart took 3.4 and 5.3 seconds. Each run finished with 322 playlists and 321 album credits. | Firefox used simulated Music replies and temporary profiles on a memory file system. A separate simulation with the ZIP returned 35 clear and 15 unclear ratings, then no contents on the first read. Random Songs finished all 40 groups in order with one creation and 39 edits. The Linux package commands are examples and were not run. |
 | 2026-12-23 · Debian 13 | All 30 database tests passed on QEMU desktop `run-pfi0vvp0` using Python 3.13.5 and SQLite 3.46.1. Saving 1,534,500 songs took 1,002.92 seconds. Saving 153,450 album credits took 2,038.66 seconds. The largest sampled album reply occupied 1,030 bytes. | Reopening after 340 playlists and resuming the last took 0.093 seconds, 41 SQL statements and fewer than 18,100 SQLite instructions. The reply used 45,530 bytes. The local draws of 2,000, 2,000 and 5,000 songs took 3.501, 0.562 and 1.266 seconds. Listing 10,000 artists took 2.306 seconds. |
+| 2026-12-23 · 5.3.0 | Alfredo wants the status bar to show the current operation and its result. A warning about one artist could appear below the next artist. Record recoverable problems in logs and reports. Keep actual waits, counts, next steps and critical errors visible. | The shared dashboard applies this rule to Collection and all five tools. Add Songs can add songs while reading releases. Call the draft an unfinished Add Songs operation. Keep Resume additions for a finished search with queued songs. |
+| 2026-12-23 · README | Keep the BSD first statement and badge above the title. The introductory example uses 25 playlists. The historical account still describes 20. Caption all six screenshots and keep the original bookmarklets at the end of the Nerd Section. | Use the original images. Keep the bookmarklet installers and prior downloads unchanged. |
+
+### Verification in progress for 5.3.0
+
+The local build passed 232 JavaScript tests and 65 regular Python tests including upgrades from 5.2.0. The optional scale test runs separately. FreeBSD 14.5 Quarterly desktop `run-11warb6q` is ready. Check the source and extracted ZIP in Firefox, verify both Node.js builds and repeat on FreeBSD 15.2. Record the results, verify the documentation and publish the checked archive and checksum before promotion.
 
 ## Repository file map
 
@@ -104,6 +110,8 @@ In this file, the agents must maintain the change history, record the decisions 
 | [BETTER_AGENTS.md](BETTER_AGENTS.md) | Records working directives, decisions, change history, and the tracked file map. |
 | [IMPROVEMENTS.md](IMPROVEMENTS.md) | Documents improvements to include in future versions. |
 | [README.md](README.md) | Introduces Alfredo’s collection and its literary sources, then covers Firefox installation, the extension, original tools, recovery and the build. |
+| [bsd-first.svg](bsd-first.svg) | Original BSD first badge displayed above the project title. |
+| [screenshots/MMRPGS-ExampleOfACreatedPlaylist.webp](screenshots/MMRPGS-ExampleOfACreatedPlaylist.webp) | Shows the beginning of Music Taste 2026-12-22 in YouTube Music. |
 | [screenshots/MMRPGS-Collection-I.webp](screenshots/MMRPGS-Collection-I.webp) | Shows collection totals and numbered playlists. |
 | [screenshots/MMRPGS-Collection-II.webp](screenshots/MMRPGS-Collection-II.webp) | Shows backups and a search for Queen. |
 | [screenshots/MMRPGS-AddSongs.webp](screenshots/MMRPGS-AddSongs.webp) | Shows the progress panel and log during an import. |
@@ -154,6 +162,7 @@ In this file, the agents must maintain the change history, record the decisions 
 | [installers/MMRPGS-4.0.0.zip](installers/MMRPGS-4.0.0.zip), [checksum](installers/MMRPGS-4.0.0.zip.sha256) | Provide the extension with live Add Songs progress, release-by-release additions and individual backup deletion. |
 | [installers/MMRPGS-5.0.0.zip](installers/MMRPGS-5.0.0.zip), [checksum](installers/MMRPGS-5.0.0.zip.sha256) | Provide the extension and matching helper with strict artist limits, shared progress and Collection safeguards. |
 | [installers/MMRPGS-5.1.0.zip](installers/MMRPGS-5.1.0.zip), [checksum](installers/MMRPGS-5.1.0.zip.sha256) | Provide the extension and matching helper that can add songs before the next artist lookup and suggest a dated listening playlist name. |
+| [installers/MMRPGS-5.3.0.zip](installers/MMRPGS-5.3.0.zip), [checksum](installers/MMRPGS-5.3.0.zip.sha256) | Provide the Firefox extension and matching helper with revised progress and Add Songs recovery messages. |
 | [installers/MMRPGS-5.2.0.zip](installers/MMRPGS-5.2.0.zip), [checksum](installers/MMRPGS-5.2.0.zip.sha256) | Provide the extension and helper with automatic playlist rechecks and optional artist subscriptions. |
 | [installers/MMRPGS-3.0.3.zip](installers/MMRPGS-3.0.3.zip), [checksum](installers/MMRPGS-3.0.3.zip.sha256) | Provide the extension and helper that check ratings before adding songs to a random playlist. |
 | [tests/connection.test.mjs](tests/connection.test.mjs) | Checks timeouts, shared waits, the original account, cancellation and safe helper reconnection. |

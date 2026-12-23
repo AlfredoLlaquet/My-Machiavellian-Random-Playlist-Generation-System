@@ -5,7 +5,7 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-MMRPGS 5.2.0 combines the five Music tools in one Firefox extension.
+MMRPGS 5.3.0 combines the five Music tools in one Firefox extension.
 A local Python 3.11 or newer helper keeps separate SQLite databases
 per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
@@ -254,7 +254,12 @@ at startup.
 Diagnostics
 
 Collection and all five tools use extension/diagnostics.js. Show current
-work and any earlier warning separately. Save the first warning promptly
+work, automatic waits and results in the status bar. Record recoverable
+problems in the private log when available and in the diagnostic report.
+Never display a warning strip or append a warning count to the result.
+Keep the normal completion check mark even when some items were skipped.
+Show the actual totals, outstanding work and recovery controls. Distinguish
+pause, cancellation and errors that stop the operation. Save the first warning promptly
 and finish the report after any warning or error, including a recovery.
 Preserve the previous report on a clean run. Keep one report per account
 in SQLite. Use fixed operation and stage labels, numeric counts, waits
@@ -278,7 +283,7 @@ Five Music tools
 Share the progress panel in extension/import-progress.js across Add
 Songs, Random Songs, artist subscriptions, automatic duplicate removal
 and Like Songs. Keep quick local queries and manual choices compact.
-Show live activity and earlier warnings separately. Attach the monitor
+Keep the status bar focused on the current activity. Attach the monitor
 to the current run. Keep saved totals and subtract the initial values
 when measuring work per minute. Elapsed time includes pauses. Active
 time and speeds exclude them. Leave a missing total unknown until it is
@@ -291,7 +296,9 @@ the log again. Copy entire log includes the whole run even while paused
 or after completion. Clear private logs when the dashboard closes.
 The diagnostic report may use fixed labels and numeric counts only.
 
-  Add Songs. Keep an artist scan in progress separate from the last
+  Add Songs. Label a saved draft “Unfinished Add Songs operation” because
+  it can include confirmed additions. Offer “Resume Add Songs” and
+  “Discard unfinished operation” when safe. Keep a draft separate from the last
   completed scan. Reuse name choices. Explicit channel IDs must leave
   name choices alone. Collect undecided profiles without guessing which
   artist the reader wants. Keep reading independent artists and releases.
@@ -675,11 +682,11 @@ For a new version, set matching versions in extension/manifest.json and
 native/host.py. Check the fallback version in extension/connection.js,
 the tests, scripts/package.py, README.md, mmrpgs.txt and BETTER_AGENTS.md.
 Update the packaged instructions, links and module lists. Keep previous
-release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0 and 5.1.0
+release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0 and 5.2.0
 archives in installers for upgrade tests. Never include a profile,
 private database, credentials or test data in the archive.
 
-Use the FreeBSD 15.1 QEMU desktop from agenttools under the normal tester
+Use FreeBSD 14.x and 15.x QEMU desktops from agenttools under the normal tester
 account. Install Python 3.11, py311-sqlite3, Firefox, Node.js and npm in
 the disposable guest. Set PYTHON and FIREFOX to the installed programs.
 For the keyboard test on Firefox 162, use the desktop's X11 session
@@ -719,7 +726,7 @@ and contents of each member. Test the distribution itself every time.
 For changes to the extension, helper or package, run these browser checks
 from the project directory on FreeBSD. Repeat them with the candidate ZIP.
 Extract the entire archive and copy all three scripts into a tests folder
-inside the extracted MMRPGS-5.2.0 folder. Run the same commands from that
+inside the extracted MMRPGS-5.3.0 folder. Run the same commands from that
 folder. Use the extension and helper supplied by the ZIP without rebuilding
 or copying any other program files into the extracted folder.
 
@@ -784,7 +791,7 @@ and an interrupted write. Confirm that completed reads and additions
 survive reopening. Check the visible log, clipboard, counters, backup
 selection and deletion with the simulated website.
 
-Verify upgrades from the 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0 and 5.1.0 downloads.
+Verify upgrades from the 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0 and 5.2.0 downloads.
 For each version, use a disposable home with a custom collection folder.
 Save a backup with unfinished work. Follow the README update procedure.
 Check version mismatches, a second account, the album choice or its
