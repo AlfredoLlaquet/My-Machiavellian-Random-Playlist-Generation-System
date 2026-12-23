@@ -21,7 +21,7 @@ You can also expand your collection by adding the missing songs of the artists y
 
 MMRPGS keeps a catalog of your collection on your computer. The music stays on YouTube Music. Even if your collection contains millions of songs spread across hundreds of playlists, you don’t have to read all those playlists again every time you want to listen to something different.
 
-[Download MMRPGS 5.3.0 for Firefox](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.3.0/MMRPGS-5.3.0.zip) · [SHA-256 checksum](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.3.0/MMRPGS-5.3.0.zip.sha256)
+[Download MMRPGS 5.3.1 for Firefox](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.3.1/MMRPGS-5.3.1.zip) · [SHA-256 checksum](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.3.1/MMRPGS-5.3.1.zip.sha256)
 
 [![Collection showing more than 2.3 million distinct songs across 466 numbered playlists](screenshots/MMRPGS-Collection-I.webp)](screenshots/MMRPGS-Collection-I.webp)
 
@@ -122,11 +122,11 @@ The first number is the Python version and the second is the SQLite version. For
 
 ### Download and extract MMRPGS
 
-Download [MMRPGS-5.3.0.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.3.0/MMRPGS-5.3.0.zip) and extract the entire archive. Keep the extracted `MMRPGS-5.3.0` folder somewhere convenient. Firefox will use that folder every time you load the extension.
+Download [MMRPGS-5.3.1.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.3.1/MMRPGS-5.3.1.zip) and extract the entire archive. Keep the extracted `MMRPGS-5.3.1` folder somewhere convenient. Firefox will use that folder every time you load the extension.
 
 ### Install the Python helper
 
-Use the same desktop login you use for Firefox. Open a terminal in the extracted `MMRPGS-5.3.0` folder. You should see `START-HERE.txt` and the folders `extension` and `native`. Run the following command **without root privileges**. On Linux, use the Python command from [the table above](#linux).
+Use the same desktop login you use for Firefox. Open a terminal in the extracted `MMRPGS-5.3.1` folder. You should see `START-HERE.txt` and the folders `extension` and `native`. Run the following command **without root privileges**. On Linux, use the Python command from [the table above](#linux).
 
 ```sh
 python3.11 native/install.py
@@ -143,7 +143,7 @@ python3.11 native/install.py --directory "$HOME/Music/Collection"
 ### Open MMRPGS each time you start Firefox
 
 1. Enter `about:debugging#/runtime/this-firefox` in Firefox’s address bar. If an earlier MMRPGS version still appears under **Temporary Extensions**, click **Remove** beside that version.
-2. Choose **Load Temporary Add-on** and select `extension/manifest.json` inside `MMRPGS-5.3.0`.
+2. Choose **Load Temporary Add-on** and select `extension/manifest.json` inside `MMRPGS-5.3.1`.
 3. Open [YouTube Music](https://music.youtube.com/), sign in to the account you want to use and wait for the page to finish loading.
 4. Click the **MMRPGS** record icon in Firefox’s Extensions menu or on the toolbar. Firefox opens the dashboard in another tab and starts the helper automatically.
 
@@ -153,7 +153,7 @@ Firefox removes temporary extensions on exit. Repeat the four steps above after 
 
 ### Update an existing installation
 
-Close the dashboard before updating. For versions 3.0.0 and 3.0.1, allow space for an extra copy of your database. The helper makes a safety copy before converting it. Versions 3.0.2 through 5.2.0 already use the current database format.
+Close the dashboard before updating. For versions 3.0.0 and 3.0.1, allow space for an extra copy of your database. The helper makes a safety copy before converting it. Versions 3.0.2 through 5.3.0 already use the current database format.
 
 1. [Download and extract the new version](#download-and-extract-mmrpgs) into its own folder.
 2. [Install the matching helper](#install-the-python-helper) without `--directory` to keep your current collection folder.
@@ -485,6 +485,8 @@ For a new version, update [the manifest](extension/manifest.json) and [the helpe
 
 ### What the tests covered
 
+MMRPGS 5.3.1 corrects the link to the guide in `START-HERE.txt` and provides a matching source archive. Only version strings changed in the 37 packaged files. On Debian 13, all 232 JavaScript tests and 65 regular Python tests passed, including upgrades from 5.3.0. The extracted ZIP passed all three Firefox simulations described below.
+
 MMRPGS 5.3.0 passed 232 JavaScript tests and 65 regular Python tests on FreeBSD 14.5 and Debian 13. On the FreeBSD QEMU desktop, Node.js 20.20.2 and 24.24.0 produced the same 37-file ZIP as the Linux build. The seven standalone installers are unchanged.
 
 The dashboard test interrupts Add Songs during a delayed artist lookup, checks the **Unfinished Add Songs operation** panel and discards the unfinished work. The browser tests also check that the status bar reports progress without displaying routine warnings. Recoverable problems still appear in the operation log and diagnostic report.
@@ -497,7 +499,7 @@ In a separate trial with the 5.2.0 ZIP, a simulated Music site supplied 35 clear
 
 [List Artists](tests/artists.test.mjs) kept the list available when a profile could not be read. [Delete Duplicates](tests/duplicates.test.mjs) kept the second copy of a song in one playlist, lost the reply to the removal request and checked the result without sending another deletion. [Like Songs](tests/likes.test.mjs) preserved the order and remaining wait after a restart. Starting over left unconfirmed Likes on hold.
 
-The [Collection tests](tests/extension.test.mjs) check what happens if the account, selection or backup changes before a confirmed operation can start. The [upgrade tests](tests/test_database.py) install the archived helpers in disposable home directories. Upgrades from 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0 and 5.2.0 preserved the custom collection folder, backup and unfinished work. The helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
+The [Collection tests](tests/extension.test.mjs) check what happens if the account, selection or backup changes before a confirmed operation can start. The [upgrade tests](tests/test_database.py) install the archived helpers in disposable home directories. Upgrades from 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0 and 5.3.0 preserved the custom collection folder, backup and unfinished work. The helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
 
 The Firefox tests use a simulated Music website on the same computer, disposable home directories and fresh Firefox profiles. A temporary copy of the extension points to the simulation, opens the dashboard at startup and loads a script to operate its controls. These tests exercise the real browser and local storage. They cannot establish how the live website will respond.
 

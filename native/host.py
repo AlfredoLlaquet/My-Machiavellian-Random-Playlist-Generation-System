@@ -14,7 +14,7 @@ from database import Database
 
 
 LENGTH = struct.Struct("=I")
-VERSION = "5.3.0"
+VERSION = "5.3.1"
 MAX_REQUEST = 64 * 1024 * 1024
 MAX_REPLY = 950 * 1024
 

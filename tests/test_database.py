@@ -635,7 +635,7 @@ class SavedCollection(unittest.TestCase):
             self.assertTrue(unchanged.execute("SELECT value FROM settings WHERE key='identity'").fetchone())
 
 
-def request(op, data=None, identifier=7, account="account A", version="5.3.0"):
+def request(op, data=None, identifier=7, account="account A", version="5.3.1"):
     return encode({"op": op, "id": identifier, "account": account, "version": version, "data": data or {}})
 
 
@@ -675,14 +675,14 @@ class FirefoxConnection(unittest.TestCase):
             ]
             serve(directory, io.BytesIO(b"".join(messages)), output)
             handshake, outdated, missing = decoded(output.getvalue())
-            self.assertEqual(handshake["result"], {"version": "5.3.0"})
+            self.assertEqual(handshake["result"], {"version": "5.3.1"})
             for failure in (outdated, missing):
                 self.assertFalse(failure["ok"])
                 self.assertIn("same MMRPGS download", failure["error"])
             self.assertEqual(os.listdir(directory), [])
 
     def test_upgrade_with_a_custom_folder_backup_and_unfinished_listening_playlist(self):
-        for version in ("3.0.2", "3.0.3", "4.0.0", "5.0.0", "5.1.0", "5.2.0"):
+        for version in ("3.0.2", "3.0.3", "4.0.0", "5.0.0", "5.1.0", "5.2.0", "5.3.0"):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as folder:
                 home = Path(folder)
                 collection = home / "My existing collection"

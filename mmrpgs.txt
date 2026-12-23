@@ -5,7 +5,7 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-MMRPGS 5.3.0 combines the five Music tools in one Firefox extension.
+MMRPGS 5.3.1 combines the five Music tools in one Firefox extension.
 A local Python 3.11 or newer helper keeps separate SQLite databases
 per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
@@ -682,7 +682,7 @@ For a new version, set matching versions in extension/manifest.json and
 native/host.py. Check the fallback version in extension/connection.js,
 the tests, scripts/package.py, README.md, mmrpgs.txt and BETTER_AGENTS.md.
 Update the packaged instructions, links and module lists. Keep previous
-release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0 and 5.2.0
+release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0 and 5.3.0
 archives in installers for upgrade tests. Never include a profile,
 private database, credentials or test data in the archive.
 
@@ -726,7 +726,7 @@ and contents of each member. Test the distribution itself every time.
 For changes to the extension, helper or package, run these browser checks
 from the project directory on FreeBSD. Repeat them with the candidate ZIP.
 Extract the entire archive and copy all three scripts into a tests folder
-inside the extracted MMRPGS-5.3.0 folder. Run the same commands from that
+inside the extracted MMRPGS-5.3.1 folder. Run the same commands from that
 folder. Use the extension and helper supplied by the ZIP without rebuilding
 or copying any other program files into the extracted folder.
 
@@ -791,7 +791,7 @@ and an interrupted write. Confirm that completed reads and additions
 survive reopening. Check the visible log, clipboard, counters, backup
 selection and deletion with the simulated website.
 
-Verify upgrades from the 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0 and 5.2.0 downloads.
+Verify upgrades from the 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0 and 5.3.0 downloads.
 For each version, use a disposable home with a custom collection folder.
 Save a backup with unfinished work. Follow the README update procedure.
 Check version mismatches, a second account, the album choice or its
