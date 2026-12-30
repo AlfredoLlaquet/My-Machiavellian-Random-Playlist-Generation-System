@@ -761,7 +761,7 @@ test('A genuine mismatch preserves the selection and reports counts without priv
   const job = await ui.db('actions.sampleStart', { title, ids: rows(5).map(song => song.id) });
   await ui.db('actions.sampleAdvance', { key:job.key, sequence:job.sequence, destination });
   const saved = await ui.db('actions.sample');
-  const log = createReport('Random Songs','Finish saved playlist',{app:'5.4.0'});
+  const log = createReport('Random Songs','Finish saved playlist',{app:'5.4.1'});
   ui.progress = facts => log.progress(facts);
   const privateLog = [];
   ui.record = line => privateLog.push(line);

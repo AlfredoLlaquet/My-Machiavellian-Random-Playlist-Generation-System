@@ -1,4 +1,5 @@
 import { makeCollectionImporterCore, parseMusicRow } from './cores.js';
+import { searchArtist } from './artist-search.js';
 import { createImportProgress } from './import-progress.js';
 import { playlistId } from './collection.js';
 import { editProblem, failedRead } from './connection.js';
@@ -27,45 +28,14 @@ async function savedChoices(ui) {
   return [...choices.values()];
 }
 
-// A response can contain several tabs, menus and unrelated notices. Look at
-// the selected results and the pages that actually extend those results.
-function checkMessages(core, entries, search, continuation = false) {
+function checkCatalogMessages(entries) {
   if (entries.some(item => item?.alertRenderer?.type === 'ERROR' || item?.alertWithButtonRenderer?.type === 'ERROR'))
     throw problem('An error alert interrupted the list. YouTube Music may have omitted results.');
-  const notices = entries.filter(entry => entry?.messageRenderer);
-  if (!notices.length) return;
   const hasRows = entries.some(entry => entry && (entry.musicResponsiveListItemRenderer ||
     entry.musicTwoRowItemRenderer || entry.musicCardShelfRenderer || entry.musicShelfRenderer ||
     entry.musicCarouselShelfRenderer || entry.gridRenderer || entry.musicPlaylistShelfRenderer));
-  for (const {messageRenderer} of notices) {
-    const text = core.textOf(messageRenderer.text).trim();
-    const empty = noMatches(text);
-    if (empty && messageRenderer.type !== 'ERROR' && search && !continuation && !hasRows) continue;
-    // Unknown messages replacing results cannot prove the search was empty.
-    // Do not infer a single artist from the first half of a failed search.
-    if (messageRenderer.type === 'ERROR' || empty || !hasRows || !text ||
-        /\b(?:error|failed|failure|unavailable|try again|something went wrong|unable to|could not|couldn.t|incomplete|not available|not loaded|cannot load)\b/i.test(text)) {
-      if (search && continuation) throw problem('A message interrupted the next page of artist results. There may be more artists with this name.');
-      if (search && hasRows) throw problem('YouTube Music reported a problem alongside artist results. The list may be incomplete.');
-      if (search) throw problem('YouTube Music returned a message instead of a list of artists.');
-      throw problem('A message interrupted the list of releases or tracks.');
-    }
-  }
-}
-
-function noMatches(text) {
-  return /^no (?:results|matches)(?: found)?[.!]?$/i.test(text);
-}
-
-function searchSections(core, root) {
-  const sections = root?.sectionListRenderer?.contents ?? [root];
-  if (!Array.isArray(sections)) throw problem('YouTube Music omitted the artist search results.');
-  const results = sections.flatMap(section => section?.itemSectionRenderer?.contents ?? [section]);
-  checkMessages(core, results, true);
-  if (!results.some(item => item?.musicCardShelfRenderer || item?.musicShelfRenderer ||
-      noMatches(core.textOf(item?.messageRenderer?.text).trim())))
-    throw problem('YouTube Music omitted the artist search results.');
-  return results;
+  if (entries.some(entry => entry?.messageRenderer && (!hasRows || entry.messageRenderer.type === 'ERROR')))
+    throw problem('A message interrupted the list of releases or tracks.');
 }
 
 function catalogReader(ui, choices) {
@@ -81,16 +51,14 @@ function catalogReader(ui, choices) {
         throw Object.assign(problem('An artist link pointed back to the collection. Add Songs did not read it.'),
           {protected: true});
       }
-      if (endpoint === 'search') reader.searchReply = null;
       result = await ui.post(endpoint, body, {...options, managedRetry: true});
-      if (endpoint === 'search') reader.searchReply = result;
+      if (endpoint === 'search') return result;
       if (result?.error) throw problem('YouTube Music returned an error instead of a catalog page.');
       if (failedRead(result)) throw problem('YouTube Music marked this request as unsuccessful.');
       const root = core.primary(result);
-      const next = Boolean(body.continuation || options?.continuation);
-      if (root && (endpoint !== 'search' || next)) {
+      if (root) {
         const sections = root.sectionListRenderer?.contents;
-        checkMessages(core, Array.isArray(sections) ? sections : [root], endpoint === 'search', next);
+        checkCatalogMessages(Array.isArray(sections) ? sections : [root]);
       }
       return result;
     } catch (error) {
@@ -104,8 +72,8 @@ function catalogReader(ui, choices) {
   const reader = {post, rejected:ui.rejectedRead};
   const core = reader.core = makeCollectionImporterCore({
     post, pageRead: () => reader.pageRead?.(), loadChoices: () => choices,
-    searchSections: root => searchSections(core, root),
-    checkList: (items, endpoint, page) => checkMessages(core, items, endpoint === 'search', page > 0),
+    searchArtist: name => searchArtist(ui, reader, name, reader.attempt, reader.general),
+    checkList: checkCatalogMessages,
     previewFailure: error => ui.warn?.('An artist preview was unavailable. Add Songs kept the search matches.', {}, error)
   });
   return reader;
@@ -157,7 +125,7 @@ async function readRelease(reader, id) {
   try {
     for (;;) {
       if (!Array.isArray(shelf?.contents)) throw problem('The release has no readable track list.');
-      checkMessages(core, shelf.contents, false);
+      checkCatalogMessages(shelf.contents);
       for (const item of shelf.contents) {
         if (item?.continuationItemRenderer || item?.messageRenderer) continue;
         result.tracksChecked++;
@@ -214,17 +182,7 @@ async function resolve(reader, input, choices) {
     const artist = await core.resolveChannelId(input.value);
     return {profiles: [{...artist, use: true}]};
   }
-  let profiles;
-  try {
-    profiles = await core.resolveArtist(input.value);
-  } catch (error) {
-    // The parser can reject a successful HTTP reply after the request ended.
-    if (reader.searchReply && !error.canceled && (!error.fatal || error.retryCatalog))
-      reader.rejected?.(reader.searchReply, error);
-    throw error;
-  } finally {
-    reader.searchReply = null;
-  }
+  const profiles = await core.resolveArtist(input.value);
   const key = input.value.toLocaleLowerCase('en');
   if (profiles.length === 1 && !choices.some(c => c.input.toLocaleLowerCase('en') === key)) {
     profiles[0].use = true;
@@ -302,8 +260,13 @@ export async function scanArtists(ui, request, replace, writer) {
     if (previous && (!previous.due || previous.pass === pass)) return;
     await ui.checkpoint();
     if (previous || priorAttempts.has(key)) ui.report('Retrying ' + label + '.');
+    const attempt = (previous?.attempt || priorAttempts.get(key) || 0) + 1;
     let result;
     try {
+      if (stage === 'input') {
+        reader.attempt = attempt;
+        reader.general = attempt === 3 && previous?.tryGeneralSearch === true;
+      }
       result = await load();
       if (result.warning) ui.warn?.('YouTube Music found no exact match for a requested artist name.');
     } catch (error) {
@@ -314,7 +277,6 @@ export async function scanArtists(ui, request, replace, writer) {
         result = {profiles: [], warning: label + ' — No artist profile was found.'};
         ui.warn?.('Add Songs skipped a requested artist whose profile could not be found.', {}, error);
       } else {
-        const attempt = (previous?.attempt || priorAttempts.get(key) || 0) + 1;
         const reason = error.protected ? 'protected' : [400, 403, 404, 410].includes(status) ? 'unavailable'
           : status || error.retryable ? 'temporary' : 'unreadable';
         // The connection handles service-wide waits. These two later attempts
@@ -322,7 +284,10 @@ export async function scanArtists(ui, request, replace, writer) {
         const partialCatalog = writer && stage === 'artist' && reason === 'unreadable';
         const retry = !partialCatalog && attempt < 3 && !['protected', 'unavailable'].includes(reason);
         const due = retry ? now() + (attempt === 1 ? 1000 : 3000) + Math.floor(Math.random() * 250) : 0;
-        failures.set(key, {attempt, due, pass});
+        // Never substitute general results for a broken continuation or a
+        // missing profile link. Either one could hide another namesake.
+        const tryGeneralSearch = error.tryGeneralSearch && (!previous || previous.tryGeneralSearch);
+        failures.set(key, {attempt, due, pass, tryGeneralSearch});
         const detail = stage === 'input' && messages.has(error.message) ? error.message : explanations[reason];
         result = {error: label + ' — ' + detail, due, reason, httpStatus: status};
         if (partialAlbums) result.albums = [...partialAlbums];
@@ -335,7 +300,7 @@ export async function scanArtists(ui, request, replace, writer) {
             warning: result.error};
           delete result.error;
         }
-        if (!previous || writer) ui.warn?.(reasons[stage], {}, error);
+        if (!previous || writer || error.searchFacts) ui.warn?.(reasons[stage], error.searchFacts || {}, error);
         if (result.error) ui.record?.(result.error + (retry ? ' Add Songs will try again automatically.' :
           onlyLookup ? ' Add Songs stopped trying automatically.' : ' Add Songs will keep the other results.'));
       }
@@ -504,8 +469,8 @@ export async function scanArtists(ui, request, replace, writer) {
       if (!writer) await readArtists(knownProfiles());
       if (writer && scan.requested === 1 && !scan.resolved && failures.get('input:0')?.due === 0) {
         ui.unfinished?.();
-        ui.report('Add Songs could not finish the artist lookup. No songs were added. Choose Resume Add Songs to retry ' +
-          'or Discard unfinished operation to enter another name or channel ID.');
+        ui.report('Add Songs could not finish the artist lookup. No songs were added. ' +
+          'Choose Resume Add Songs to try again.');
         return null;
       }
       await readReleases();

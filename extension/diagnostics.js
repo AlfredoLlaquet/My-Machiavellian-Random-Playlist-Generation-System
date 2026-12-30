@@ -5,7 +5,7 @@ import {editProblem, failedRead} from './connection.js';
 
 const routes = new Set(['browse', 'search', 'player', 'music/get_queue', 'playlist/create', 'browse/edit_playlist',
   'like/like', 'subscription/subscribe']);
-const sources = /\b(?:app|music|actions|playlist-check|ratings|albums|imports|collection|connection|diagnostics|cores)\.js:\d{1,6}(?::\d{1,5})?\b/g;
+const sources = /\b(?:app|music|actions|playlist-check|ratings|albums|imports|artist-search|collection|connection|diagnostics|cores)\.js:\d{1,6}(?::\d{1,5})?\b/g;
 const errorTypes = new Set(['Error','TypeError','RangeError','SyntaxError','ReferenceError','AbortError',
   'NetworkError','NotAllowedError','TimeoutError','SecurityError','InvalidStateError','DataError']);
 const helperErrors = new Set(['ValueError','TypeError','OperationalError','DatabaseError','IntegrityError',
@@ -299,7 +299,7 @@ export function createReport(tool, operation, environment) {
   }
   return {
     get warnings() {return warningCount;},
-    get firstWarning() {return warnings.keys().next().value || '';},
+    get firstWarning() {return warnings.values().next().value?.description || '';},
     progress(facts) {
       addCounts(totals, facts);
       if (count(facts?.['Songs expected in the playlist']) || count(facts?.['Playlist entries reported by Music']))
@@ -338,8 +338,10 @@ export function createReport(tool, operation, environment) {
         describeReply(reply?.result);
       const operation = musicOperation(endpoint,body,options);
       stage = musicStage(operation, stage);
+      const attempt = endpoint === 'search' && [1,2,3].includes(options?.artistAttempt) ?
+        options.artistAttempt : count(retry) ? retry + 1 : 1;
       const note = [
-        '#' + (++requests), operation, 'attempt ' + (count(retry) ? retry + 1 : 1),
+        '#' + (++requests), operation, 'attempt ' + attempt,
         status, (count(elapsed) ? elapsed : 0) + ' ms', result
       ].filter(Boolean).join(' · ');
       recent.push(note);
@@ -362,11 +364,16 @@ export function createReport(tool, operation, environment) {
       const counts = new Map();
       addCounts(counts, facts);
       const request = failedRequests.get(reason);
-      lastWarning = {description, stage:request?.stage || stage, when:time(), counts, occurrences:1, failedRequest:request?.note,
+      // Keep the reason and request for each of the three name lookups.
+      // Other warnings retain their original grouping across the operation.
+      const attempt = counts.get('Artist search attempt');
+      const key = [1,2,3].includes(attempt) ? [description, attempt,
+        messages.has(reason?.message) ? reason.message : ''].join('/') : description;
+      lastWarning = {key, description, stage:request?.stage || stage, when:time(), counts, occurrences:1, failedRequest:request?.note,
         details:errorDetails(reason), reply:recent.at(-1), earlierDiscovery:previousRead(earlierDiscovery)};
-      const first = warnings.get(description);
+      const first = warnings.get(key);
       if (first) first.occurrences++;
-      else warnings.set(description, lastWarning);
+      else warnings.set(key, lastWarning);
     },
     render(outcome, reason) {
       const {app, firefox, os} = environment || {};
@@ -392,7 +399,7 @@ export function createReport(tool, operation, environment) {
       if (reason) report.push('', 'Error', ...errorDetails(reason));
       if (earlierArtistRead) report.push('', 'Original Add Songs read before resuming', ...earlierArtistRead);
       const end = [];
-      if (lastWarning && lastWarning !== warnings.get(lastWarning.description))
+      if (lastWarning && lastWarning !== warnings.get(lastWarning.key))
         end.push(...warningLines(lastWarning, 'Last warning'));
       if (lastFailure && !recent.includes(lastFailure)) end.push('', 'Last failed Music request', lastFailure);
       if (recent.length) end.push('', 'Most recent Music requests, oldest first', ...recent);

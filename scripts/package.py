@@ -13,7 +13,7 @@ FILES = [
     "LICENSE",
     "extension/manifest.json", "extension/record.svg", "extension/background.js",
     "extension/app.html", "extension/app.js", "extension/app.css", "extension/music.js",
-    "extension/connection.js", "extension/collection.js", "extension/imports.js", "extension/import-progress.js",
+    "extension/connection.js", "extension/collection.js", "extension/imports.js", "extension/artist-search.js", "extension/import-progress.js",
     "extension/diagnostics.js", "extension/report-messages.js", "extension/albums.js",
     "extension/actions.js", "extension/playlist-check.js", "extension/ratings.js", "extension/cores.js", "extension/icons/LICENSE.txt",
     "native/install.py", "native/host.py", "native/database.py", "native/imports.py", "native/actions.py",
@@ -99,10 +99,14 @@ artist, it reads that artist's releases and can add songs credited to
 that channel. It checks credits that give only a name after looking up
 all the artists. Two different artists can share a name.
 
-If YouTube Music returns an incomplete list of matches, Add Songs retries
-the search. If the only lookup fails, Add Songs keeps your previous scan.
-Choose Resume Add Songs to retry or Discard unfinished operation to enter
-a different name or a channel ID.
+A message beside the results does not stop Add Songs from using an
+exact artist match. If two searches return only a message, Add Songs
+checks the general search results for an artist with the same name.
+Both searches use the country setting in your YouTube Music tab.
+
+If a missing page could hide another artist with the same name, Add
+Songs retries the search. If the only lookup fails, Add Songs keeps your
+previous scan. Choose Resume Add Songs to try the same name again.
 
 Add Songs keeps usable entries when a link or track is missing. The progress
 panel shows how many songs Music has confirmed. Copy entire log includes
@@ -178,6 +182,9 @@ which requests are still waiting for an answer. Close the preview and
 open it again to see the latest progress. After a warning, cancellation
 or error, click View report. Use Copy diagnostic report or Save diagnostic
 report as a text file before reconnecting if the helper stopped answering.
+For Add Songs, the report shows which search attempts failed, where
+messages appeared and how many exact matches had profile links. The
+private operation log can also show the words YouTube Music displayed.
 MMRPGS sends nothing automatically.
 
 For the five tools and their recovery controls, see the full guide at

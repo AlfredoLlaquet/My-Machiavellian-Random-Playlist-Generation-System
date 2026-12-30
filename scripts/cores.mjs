@@ -26,6 +26,7 @@ export async function buildCores() {
     if (file === 'add-songs') {
       code = once(code, '    parseInputs,', [
         '    resolveChannelId, indexArtistProfiles, ambiguousCreditNames, artistPages, ownerFor, primary, find,',
+        '    cleanName, nameKey, cardTitle, cardEndpoint, pageType, artistId,',
         '    albumCards, nextPage, continuationScope, textOf, playlistReadState, parseInputs,'
       ].join('\n'));
       // The extension can use a page of identified playlists even if the
@@ -102,15 +103,10 @@ export async function buildCores() {
       // Commit the IDs on each page before requesting its continuation.
       strict = once(strict, '      let next;', '      await deps.pageRead?.();\n      let next;');
       code = once(code, walk, strict);
-      // An empty shelf is a usable answer. A missing shelf cannot establish
-      // that an artist has no matches or no releases. Retain the releases
-      // collected on other shelves when one catalog route fails.
-      code = once(code, '      const id = artistId(e?.browseId);', [
-        '      const id = artistId(e?.browseId);',
-        '      if (nameKey(title) === nameKey(name) && (!pageType(e) || pageType(e) === "MUSIC_PAGE_TYPE_ARTIST") &&',
-        '          !/^UC[A-Za-z0-9_-]+$/.test(id || ""))',
-        '        fail("YouTube Music omitted the profile address of a matching artist.");'
-      ].join('\n'));
+      // The extension audits each search reply before the shared profile
+      // reader loads previews, merges aliases and applies saved choices.
+      const search = code.slice(code.indexOf('  async function searchArtist('), code.indexOf('  function inspectArtistPage('));
+      code = once(code, search, '  const searchArtist = deps.searchArtist;\n');
       code = once(code, ' albums.add(e.browseId);', [
         ' {',
         '      albums.add(e.browseId);',
@@ -119,14 +115,6 @@ export async function buildCores() {
         '      albums.missingLinks = (albums.missingLinks || 0) + 1;',
         '      albums.linksChecked = (albums.linksChecked || 0) + 1;',
         '    }'
-      ].join('\n'));
-      // Only the result sections in the selected tab can identify an artist.
-      // A menu or another tab can have its own shelf, messages and pagination.
-      code = once(code, "    for (const r of find(root, 'musicCardShelfRenderer')) consume({ musicCardShelfRenderer: r });\n" +
-        "    for (const shelf of find(root, 'musicShelfRenderer'))", [
-        "    const sections = deps.searchSections(root);",
-        "    for (const item of sections) if (item?.musicCardShelfRenderer) consume(item);",
-        "    for (const shelf of sections.map(item => item?.musicShelfRenderer).filter(Boolean))"
       ].join('\n'));
       code = once(code, "    for (const scope of scopes)\n      await walk(scope, body,",
         "    if (!scopes.length) fail('YouTube Music omitted the list of releases.');\n" +

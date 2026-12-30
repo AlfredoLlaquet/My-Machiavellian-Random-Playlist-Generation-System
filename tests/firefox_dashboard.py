@@ -341,7 +341,8 @@ async function run() {
   check(message().includes("Resume Add Songs") && !message().includes("Looking up"), "Stale search status");
   const search = await inspectReport();
   check(search.includes("Result: Stopped with warnings") && search.includes("Failed attempts: 3") &&
-    search.includes("Artist and release attempts: 3") &&
+    search.includes("Artist and release attempts: 3") && search.includes("General search used: 1") &&
+    [1,2,3].every(n => search.includes("search · attempt " + n + " · HTTP 200")) &&
     search.includes("message instead of a list of artists") && !search.includes("Private"), "Incomplete search report");
   await discard();
   get("#import-artists").value = "UC" + "Q".repeat(22);

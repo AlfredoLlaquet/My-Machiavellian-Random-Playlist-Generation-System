@@ -63,7 +63,7 @@ class Music(http.server.BaseHTTPRequestHandler):
         document.cookie = 'SAPISID=fixture';
         window.ytcfg = {get: key => ({
           LOGGED_IN:true, DATASYNC_ID:'isolated-test', SESSION_INDEX:0,
-          INNERTUBE_CONTEXT:{client:{clientName:'WEB_REMIX',clientVersion:'1'}}
+          INNERTUBE_CONTEXT:{client:{clientName:'WEB_REMIX',clientVersion:'1',gl:'ES'}}
         })[key]};
         </script>""", "text/html")
 
@@ -108,6 +108,16 @@ class Music(http.server.BaseHTTPRequestHandler):
             items[1]["musicResponsiveListItemRenderer"]["playlistItemData"]["playlistSetVideoId"] += "-second"
             data = {"contents": {"musicPlaylistShelfRenderer": {
                     "playlistId": identifier, "contents": items}}}
+        elif request == "search":
+            assert body["context"]["client"]["gl"] == "ES"
+            assert body["query"] == "Test artist" and body["params"]
+            artist = {"musicResponsiveListItemRenderer": {
+                "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {
+                    "text": {"runs": [{"text": "Test artist"}]}}}],
+                "navigationEndpoint": {"browseEndpoint": {"browseId": ARTIST}}}}
+            data = {"contents": {"sectionListRenderer": {"contents": [
+                {"messageRenderer": {"text": {"simpleText": "Private content is unavailable here."}}},
+                {"musicShelfRenderer": {"contents": [artist]}}]}}}
         elif request in (ARTIST, NEXT_ARTIST):
             data = {"header": {"musicImmersiveHeaderRenderer": {
                 "title": {"simpleText": "Test artist"},
@@ -271,7 +281,7 @@ def make_test_extension(home, site, first, scenario=None):
             const text = get("#report-text").value;
             if (!get("#diagnostic").open || !expected.every(phrase => text.includes(phrase)))
               throw Error("Unexpected report. " + text);
-            if (/PLsource|PLprivate|PLnew|private-token|SAPISID|isolated-test|Test artist|TEST_ARTIST|v123456789|Alfredo's/.test(text))
+            if (/PLsource|PLprivate|PLnew|private-token|SAPISID|isolated-test|Test artist|TEST_ARTIST|Private content|v123456789|Alfredo's/.test(text))
               throw Error("Private data in a diagnostic report.");
             get("#close-report").click();
             return text;
@@ -329,7 +339,7 @@ def make_test_extension(home, site, first, scenario=None):
           } else checkReport("Tool: Add Songs", "HTTP 403", "Result: Failed");
           await visit("imports", FIRST_RUN ? "Add missing songs" : "Resume additions");
           if (FIRST_RUN) {
-            get("#import-artists").value = "TEST_ARTIST, NEXT_ARTIST";
+            get("#import-artists").value = "Test artist, NEXT_ARTIST";
             button("Add missing songs").click();
             await until(() => get("#message").textContent.includes("403") && button("Resume additions"), true);
             if (!get("#message").textContent.includes("Resume additions") ||
@@ -337,9 +347,10 @@ def make_test_extension(home, site, first, scenario=None):
               throw Error("The refusal did not say what was saved or how to continue.");
             if (get("#report-actions").hidden || get("footer").dataset.state !== "circle-x")
               throw Error("The failed write needs diagnostic controls.");
-            checkReport("Tool: Add Songs", "HTTP 403", "Result: Failed", "browse/edit_playlist");
+            checkReport("Tool: Add Songs", "HTTP 403", "Result: Failed", "browse/edit_playlist",
+                        "Exact artist names with profile links: 1", "Messages beside the artist list: 1");
             const log = get("#import-log");
-            if (!log.readOnly || !log.value.includes("Adding 1 song") ||
+            if (!log.readOnly || !log.value.includes("Private content is unavailable here.") || !log.value.includes("Adding 1 song") ||
                 get('[data-count="found"]').textContent !== "1" ||
                 get('[data-count="added"]').textContent !== "0" ||
                 get('[data-count="waiting"]').textContent !== "1")
@@ -455,7 +466,7 @@ def check_browser(home, site, archive, server, first, *, verify_requests=None, t
         if result != "success":
             raise RuntimeError(result)
         print("Connected through Firefox.", flush=True)
-        expected = ["FEmusic_liked_playlists", "library continuation", "VLPLsource", ARTIST, "MPRE_one",
+        expected = ["FEmusic_liked_playlists", "library continuation", "VLPLsource", "search", ARTIST, "MPRE_one",
                     "playlist/create", "browse/edit_playlist", NEXT_ARTIST]
         if not first:
             expected += ["browse/edit_playlist", "like/like", "music/get_queue", "music/get_queue",

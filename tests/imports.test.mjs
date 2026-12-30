@@ -629,12 +629,135 @@ test('Add Songs uses the selected results even when other parts of the reply con
   assert.deepEqual(warnings, []);
 });
 
+function observeSearch(ui, search) {
+  const log = createReport('Add Songs', 'Add missing songs', {});
+  const privateLog = [], requests = [], writes = [];
+  ui.record = text => privateLog.push(text);
+  ui.warn = log.warn;
+  ui.progress = log.progress;
+  ui.rejectedRead = log.rejected;
+  ui.post = async (endpoint, body, options) => {
+    if (endpoint === 'search') {
+      requests.push(body);
+      const result = search(requests.length, body);
+      log.music(endpoint, body, options, 0, 100, {metadata:{status:200}, result});
+      return result;
+    }
+    if (body.browseId === first || body.browseId === second)
+      return profile(body.browseId, 'Private artist', ['MPRE_one']);
+    if (body.browseId === 'MPRE_one') return album([track(1, first, 'Private artist')], first, 'Private artist');
+    if (endpoint === 'playlist/create') return {playlistId:'PLone'};
+    if (endpoint === 'browse/edit_playlist') {
+      writes.push(...body.actions.map(action => action.addedVideoId));
+      return added(body.actions);
+    }
+    throw Error('Unexpected artist or request.');
+  };
+  return {requests, writes, privateLog, report() {
+    const text = log.render('Finished with warnings');
+    assert.equal(checkedReport(text), text);
+    assert.doesNotMatch(text, /Private|UC[A-B]+|MPRE_one|v0000000001|private-token/);
+    return text;
+  }};
+}
+
+const results = (message, ...rows) => ({contents:{tabbedSearchResultsRenderer:{tabs:[
+  {tabRenderer:{selected:true, content:{sectionListRenderer:{contents:[
+    message, {itemSectionRenderer:{contents:[{musicShelfRenderer:{contents:rows}}]}}
+  ]}}}}
+]}}});
+
+test('A blank or separate regional message does not cancel a usable exact match', async t => {
+  for (const message of [{messageRenderer:{}}, notice('Private content is unavailable in your country.'),
+    {messageRenderer:{type:'ERROR',text:{simpleText:'Private text'}}}, notice('No results found.')]) {
+    const ui = await fixture(t);
+    const check = observeSearch(ui, () => results(message, card('Private artist', first)));
+    assert.equal((await addMissingSongs(ui, 'Private artist')).added, 1);
+    assert.equal(check.requests.length, 1);
+    assert.deepEqual(check.writes, [video(1)]);
+    const text = check.report();
+    assert.match(text, /Failed attempts: 0/);
+    assert.match(text, /Messages beside the artist list: 1/);
+    assert.match(text, /Exact artist names with profile links: 1/);
+    assert.match(text, /kept the artist results/);
+    if (!message.messageRenderer.text) assert.match(text, /Messages without readable text: 1/);
+    if (message.messageRenderer.type) assert.match(text, /Messages marked as errors: 1/);
+  }
+});
+
+test('A message-only reply followed by two results records the failed attempt and uses the one exact match', async t => {
+  const ui = await fixture(t);
+  const check = observeSearch(ui, attempt => attempt === 1 ? {contents:notice('Private first reply')} :
+    results(notice('Private content is unavailable here.'), card('Different', second), card('Private artist', first)));
+  assert.equal((await addMissingSongs(ui, 'Private artist')).added, 1);
+  assert.deepEqual(check.writes, [video(1)]);
+  assert.equal(check.requests.length, 2);
+  assert.ok(check.requests.every(body => body.params && body.query === 'Private artist'));
+  assert.ok(check.privateLog.some(line => line.includes('Private first reply')));
+  const text = check.report();
+  assert.match(text, /Failed attempts: 1/);
+  assert.match(text, /#1 · search · attempt 1 · HTTP 200[\s\S]*Artist rows: 0/);
+  assert.match(text, /#2 · search · attempt 2 · HTTP 200[\s\S]*Artist rows: 2/);
+  assert.match(text, /Artist rows with profile links: 2/);
+  assert.match(text, /Exact artist names with profile links: 1/);
+});
+
+function typedCard(name, id, type = 'ARTIST') {
+  const item = card(name, id).musicTwoRowItemRenderer;
+  item.navigationEndpoint.browseEndpoint.browseEndpointContextSupportedConfigs =
+    {browseEndpointContextMusicConfig:{pageType:'MUSIC_PAGE_TYPE_' + type}};
+  return {musicCardShelfRenderer:item};
+}
+
+test('Two absent artist lists lead to a general search that accepts only an exact artist link', async t => {
+  const ui = await fixture(t);
+  const check = observeSearch(ui, attempt => attempt < 3 ? {contents:notice('Private message')} :
+    {contents:{sectionListRenderer:{contents:[typedCard('Private artist', second, 'USER_CHANNEL'),
+      card('Private artist', second), typedCard('Private artist', first),
+      {itemSectionRenderer:{contents:[typedCard('Private artist', 'MPLA' + first)]}}]}}});
+  assert.equal((await addMissingSongs(ui, 'Private artist')).added, 1);
+  assert.equal(check.requests.length, 3);
+  assert.deepEqual(check.requests[2], {query:'Private artist'});
+  assert.deepEqual(check.writes, [video(1)]);
+  const text = check.report();
+  assert.match(text, /Failed attempts: 2/);
+  assert.match(text, /General search used: 1/);
+  assert.match(text, /Distinct matching profiles so far: 1/);
+});
+
+test('A general search cannot turn a song or ordinary channel into an artist', async t => {
+  const ui = await fixture(t);
+  const check = observeSearch(ui, attempt => attempt < 3 ? {contents:notice('Private text')} :
+    {contents:{sectionListRenderer:{contents:[typedCard('Private artist', second, 'USER_CHANNEL'),
+      card('Private artist', first), typedCard('Someone else', first)]}}});
+  assert.equal(await addMissingSongs(ui, 'Private artist'), null);
+  assert.deepEqual(check.writes, []);
+  assert.equal((await ui.db('imports.status')).scan.unfinished, 1);
+  assert.match(check.report(), /general search did not confirm an exact artist match/);
+});
+
+test('The next page can reveal another namesake even after a notice and a good first match', async t => {
+  const ui = await fixture(t);
+  const next = {continuationItemRenderer:{continuationEndpoint:{continuationCommand:{token:'private-token'}}}};
+  const check = observeSearch(ui, (attempt, body) => body.continuation ?
+    {continuationContents:{musicShelfContinuation:{contents:[{messageRenderer:{}}, card('Private artist', second)]}}} :
+    results({messageRenderer:{}}, card('Private artist', first), next));
+  assert.equal(await addMissingSongs(ui, 'Private artist'), null);
+  assert.equal((await ui.db('imports.status')).scan.undecided, 2);
+  assert.deepEqual(check.writes, []);
+  assert.equal(check.requests.length, 2);
+  const text = check.report();
+  assert.match(text, /Next artist pages announced: 1/);
+  assert.match(text, /Messages inside the artist list: 1/);
+  assert.match(text, /Distinct matching profiles so far: 2/);
+});
+
 test('Three unsuccessful searches preserve the previous queue, end the lookup and explain all attempts', async t => {
   const ui = await fixture(t);
   ui.post = async (endpoint, body) => body.browseId === first ? profile(first, 'Duo', ['MPRE_one']) :
     album([track(1, first, 'Duo')], first, 'Duo');
   const previous = await scanArtists(ui, first);
-  const log = createReport('Add Songs','Add missing songs',{app:'5.4.0',firefox:'162',os:'linux'});
+  const log = createReport('Add Songs','Add missing songs',{app:'5.4.1',firefox:'162',os:'linux'});
   const updates = [], waits = [];
   ui.activity = ui.report = text => updates.push(text);
   ui.delay = ms => waits.push(ms);
@@ -655,7 +778,10 @@ test('Three unsuccessful searches preserve the previous queue, end the lookup an
   assert.match(report, /Failed attempts: 3/);
   assert.match(report, /Artist and release attempts: 3/);
   assert.match(report, /message instead of a list of artists/);
-  assert.match(report, /#3 · search · attempt 1 · HTTP 200/);
+  for (let attempt = 1; attempt <= 3; attempt++)
+    assert.ok(report.includes('#' + attempt + ' · search · attempt ' + attempt + ' · HTTP 200'));
+  assert.equal(report.match(/Warning at /g).length, 3);
+  assert.match(report, /General search used: 1/);
   assert.doesNotMatch(report, /Private/);
   await ui.restart();
   const {scan, last} = await ui.db('imports.status');
