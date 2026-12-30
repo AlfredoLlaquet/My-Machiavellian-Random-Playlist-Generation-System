@@ -1,6 +1,7 @@
 // Random Songs asks for the signed-in account's ratings in the same groups
 // it is about to send. A missing rating leaves the song and its saved copies alone.
 import { makeCollectionLikesCore, makeCollectionSamplerCore } from './cores.js';
+import { failedRead } from './connection.js';
 
 const likes = makeCollectionLikesCore({});
 const sampler = makeCollectionSamplerCore({});
@@ -54,6 +55,7 @@ function mustStop(error) {
 export async function playback(ui, id) {
   try {
     const reply = await ui.post('player', { videoId: id });
+    if (failedRead(reply)) throw Error('YouTube Music reported a problem checking playback.');
     if (reply?.videoDetails?.videoId && reply.videoDetails.videoId !== id)
       throw Error('YouTube Music returned playback information for a different song.');
     return sampler.playbackStatus(reply);
@@ -74,6 +76,7 @@ async function readRatings(ui, ids, run, summary) {
     ui.report('Checking current ratings for ' + ids.length + (ids.length === 1 ? ' song…' : ' songs…'));
     try {
       const reply = await ui.post('music/get_queue', { videoIds: ids });
+      if (failedRead(reply)) throw Error('YouTube Music reported a problem checking ratings.');
       if (!Array.isArray(reply?.queueDatas)) throw Error('YouTube Music did not return a list of songs.');
       ratings = queueRatings(reply, ids);
     } catch (error) {

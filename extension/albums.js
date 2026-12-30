@@ -1,7 +1,7 @@
 // A playlist retry can introduce another album. Keep the queue in SQLite so
 // a late playlist and a restarted dashboard both pick up the same work.
 import {makeCollectionArtistsCore, makeCollectionImporterCore} from './cores.js';
-import {hasErrorAlert} from './connection.js';
+import {failedRead} from './connection.js';
 
 const {parseAlbum} = makeCollectionArtistsCore({});
 const {find} = makeCollectionImporterCore({});
@@ -15,7 +15,7 @@ const explanations = {
 };
 
 function albumCredit(page) {
-  if (hasErrorAlert(page?.alerts))
+  if (failedRead(page))
     return {outcome:'unavailable'};
   const {artist, various} = parseAlbum(page);
   if (various) return {outcome:'compilation'};

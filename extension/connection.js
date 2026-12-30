@@ -6,6 +6,13 @@ export function hasErrorAlert(alerts) {
     Object.values(alerts).some(hasErrorAlert);
 }
 
+// Check the reply itself before trusting a list, a rating or a subscription.
+// Text displayed by a menu or an inactive tab says nothing about this request.
+export function failedRead(reply) {
+  return Boolean(reply?.error || hasErrorAlert(reply?.alerts) ||
+    reply?.status === 'STATUS_FAILED' || reply?.status === 'STATUS_ERROR');
+}
+
 export function editProblem(reply) {
   const failed = item => !item || typeof item !== 'object' || Array.isArray(item) ||
     item.error || hasErrorAlert(item.alerts) || (item.status !== undefined && item.status !== 'STATUS_SUCCEEDED');
@@ -25,14 +32,33 @@ const repeatable = new Set([
   'actions.memo', 'actions.likeStatus'
 ]);
 
-export function connectDatabase(port, account, lost, reopen, notify) {
-  const version = globalThis.browser?.runtime?.getManifest?.().version ?? '5.3.1';
+export function connectDatabase(port, account, lost, reopen, notify, clock = globalThis) {
+  const version = globalThis.browser?.runtime?.getManifest?.().version ?? '5.3.2';
   let sequence = 0, closed = false, opening, expected, reconnected = false;
   const waiting = new Map();
+  let deadline, stopping = false;
+
+  // The helper serves one request at a time. Measure silence from the most
+  // recent reply or fragment. Sending another query cannot extend that time.
+  function watchHelper() {
+    clock.clearTimeout(deadline);
+    if (closed || !waiting.size) return;
+    const {op} = waiting.values().next().value;
+    const longCopy = ['collection.backup','collection.restore','collection.status'].includes(op);
+    deadline = clock.setTimeout(() => {
+      if (closed || !waiting.size) return;
+      const error = stopping ?
+        new Error('The local helper did not answer after Cancel. Choose Reconnect to check what was saved before continuing.') :
+        new Error('The local helper stopped responding. Choose Reconnect to check your saved progress.');
+      stop(Object.assign(error, {nativeOperation:op, fatal:true, canceled:stopping}));
+      port.disconnect?.();
+    }, stopping ? 4000 : longCopy ? 1800000 : 120000);
+  }
 
   function stop(error) {
     if (closed) return;
     closed = true;
+    clock.clearTimeout(deadline);
     for (const {reject} of waiting.values()) reject(error);
     waiting.clear();
     lost(error);
@@ -48,10 +74,11 @@ export function connectDatabase(port, account, lost, reopen, notify) {
         if (reply.ok && Number.isSafeInteger(reply.parts) && reply.parts > 0 &&
             reply.parts === task.parts && reply.part === fragments.length && typeof reply.text === 'string') {
           fragments.push(reply.text);
-          if (fragments.length < task.parts) return;
+          if (fragments.length < task.parts) return watchHelper();
           try {
             const result = JSON.parse(fragments.join(''));
             waiting.delete(reply.id);
+            watchHelper();
             task.resolve(result);
             return;
           } catch { /* Treat a damaged reply like a lost connection. */ }
@@ -61,6 +88,7 @@ export function connectDatabase(port, account, lost, reopen, notify) {
         return;
       }
       waiting.delete(reply.id);
+      watchHelper();
       if (reply.ok) task.resolve(reply.result);
       else task.reject(Object.assign(new Error(reply.error || 'The helper could not complete the request.'),
         {nativeOperation:task.op, diagnostic:reply.diagnostic, fatal:true}));
@@ -70,9 +98,10 @@ export function connectDatabase(port, account, lost, reopen, notify) {
       const pending = [...waiting.values()];
       // No outstanding query can also mean a Music edit is in flight.
       // Let the dashboard stop and inspect the saved job in that case.
-      if (reopen && !reconnected && pending.length && pending.every(task =>
+      if (reopen && !stopping && !reconnected && pending.length && pending.every(task =>
         repeatable.has(task.op) && (expected || task.op === 'collection.status'))) {
         waiting.clear();
+        watchHelper();
         reconnected = true;
         opening = recover(pending);
         return;
@@ -109,9 +138,11 @@ export function connectDatabase(port, account, lost, reopen, notify) {
       if (closed) throw Object.assign(new Error('Reconnect to the local collection first.'), {fatal:true});
       const id = ++sequence;
       waiting.set(id, {resolve, reject, op, data:repeatable.has(op) ? data : undefined});
+      if (waiting.size === 1) watchHelper();
       try { port.postMessage({id, version, account, op, data}); }
       catch (error) {
         waiting.delete(id);
+        watchHelper();
         reject(Object.assign(error, {nativeOperation:op, fatal:true}));
       }
     });
@@ -129,7 +160,7 @@ export function connectDatabase(port, account, lost, reopen, notify) {
     throw Object.assign(new Error('Close the dashboard and run python3.11 native/install.py in the extracted MMRPGS-' +
       version + ' folder. Then open MMRPGS again.'), {fatal:true});
   }
-  return async function db(op, data) {
+  async function db(op, data) {
     const connection = opening ??= checkVersion();
     await connection;
     if (connection !== opening) await opening;
@@ -137,7 +168,12 @@ export function connectDatabase(port, account, lost, reopen, notify) {
     if (result?.path && Object.hasOwn(result, 'refresh'))
       expected = {path:result.path, job:result.refresh?.job};
     return result;
+  }
+  db.stopping = value => {
+    stopping = value;
+    watchHelper();
   };
+  return db;
 }
 
 const outageSeconds = [5, 15, 30, 60, 120, 240];
@@ -146,7 +182,7 @@ const maximumAutomaticWait = 15 * 60 * 1000;
 
 // The dashboard owns this schedule. Every worker shares it. A delay belongs
 // to the service, never to an edit that might already have succeeded.
-export async function connectMusic(tabId, checkpoint, delay, observe, notify, clock = {}) {
+export async function connectMusic(tabId, checkpoint, delay, observe, notify, clock = {}, sending) {
   const now = clock.now ?? Date.now;
   const random = clock.random ?? Math.random;
   const online = () => globalThis.navigator?.onLine !== false;
@@ -159,11 +195,49 @@ export async function connectMusic(tabId, checkpoint, delay, observe, notify, cl
   } catch {
     throw new Error('Open MMRPGS from the toolbar in the original signed-in YouTube Music tab.');
   }
+  // The tab itself times out fetches. A frozen tab can also fail to deliver
+  // the message containing the reply, even after the fetch has finished.
+  const pending = new Set();
+  const schedule = clock.setTimeout ?? globalThis.setTimeout.bind(globalThis);
+  const clear = clock.clearTimeout ?? globalThis.clearTimeout.bind(globalThis);
+  let sequence = 0;
+  const session = globalThis.crypto.randomUUID();
+  function cancelPending() {
+    for (const cancel of pending) cancel();
+  }
   async function send(message) {
     let reply;
+    const read = message.type === 'music' && !message.write;
+    if (read) message.readId = session + ':' + (++sequence);
+    let timer, cancel;
     try {
-      reply = await browser.tabs.sendMessage(tabId, message, {frameId:0});
-    } catch { /* A closed or reloaded tab may have received the request. */ }
+      reply = await new Promise((resolve, reject) => {
+        const expire = () => reject(Object.assign(
+          new Error('The YouTube Music tab did not answer. Check saved progress before continuing.'),
+          {name:'TimeoutError', fatal:message.endpoint !== 'music/get_queue'}));
+        timer = schedule(expire, message.endpoint === 'music/get_queue' ? 7000 : 50000);
+        cancel = () => {
+          clear(timer);
+          if (message.write) {
+            // Preserve a confirmation already on its way. A missing reply
+            // leaves the saved edit pending, never marked refused or unsent.
+            timer = schedule(() => reject(Object.assign(
+              new Error('The last edit is unconfirmed. Check the saved request before continuing.'),
+              {canceled:true, uncertain:true})), 3000);
+          } else {
+            reject(Object.assign(new Error('Stopped reading YouTube Music.'), {canceled:true}));
+            if (read) void abortRead(message.readId);
+          }
+        };
+        pending.add(cancel);
+        try {
+          Promise.resolve(browser.tabs.sendMessage(tabId, message, {frameId:0})).then(resolve, () => resolve(null));
+        } catch { resolve(null); }
+      });
+    } finally {
+      clear(timer);
+      pending.delete(cancel);
+    }
     if (!reply) throw Object.assign(new Error('The Music tab closed or reloaded. Open YouTube Music in the original account and reopen MMRPGS from that tab.'), {fatal:true});
     if (reply.ok) return reply;
     const status = reply.httpStatus;
@@ -280,9 +354,11 @@ export async function connectMusic(tabId, checkpoint, delay, observe, notify, cl
         catch (error) { throw Object.assign(error, {unsent:true}); }
         const started = now();
         let reply, error;
+        const done = sending?.(endpoint);
         try {
           reply = await send({type:'music', account, endpoint, body, write, continuation:options.continuation});
         } catch (reason) { error = reason; }
+        finally { done?.(); }
         try {
           try { observe?.(endpoint, body, options, attempt, now() - started, reply, error); }
           catch { /* Observing a reply must never repeat an edit. */ }
@@ -319,12 +395,16 @@ export async function connectMusic(tabId, checkpoint, delay, observe, notify, cl
       if (!active && (stopped || !nextRequest)) { stopped = null; waits = 0; }
     }
   }
+  async function abortRead(readId) {
+    try { await browser.tabs.sendMessage(tabId, {type:'cancelRead', readId}, {frameId:0}); }
+    catch { /* The tab may have closed before it received the cancellation. */ }
+  }
   async function checkAccount() {
     const current = (await send({type:'connect'})).result?.account;
     if (current !== account)
       throw Object.assign(new Error('The Music account changed. Switch back to the original account and reopen MMRPGS.'), {fatal:true});
   }
-  return {user:account, post, checkAccount, like:async videoId => {
+  return {user:account, post, checkAccount, cancelPending, like:async videoId => {
     const response = await post('like/like', {target:{videoId}}, {write:true});
     if (response?.status === 'STATUS_FAILED' && !hasErrorAlert(response.alerts))
       throw Object.assign(new Error('YouTube Music rejected this Like.'), {definite:true});

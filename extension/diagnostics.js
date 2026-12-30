@@ -1,7 +1,7 @@
 // Construct a short report from known fields. Never record request bodies,
 // raw replies, URLs, artist searches, playlist names or general progress text.
 import {messages, warningMessages, operationNames, localCalls, counterNames} from './report-messages.js';
-import {editProblem, hasErrorAlert} from './connection.js';
+import {editProblem, failedRead} from './connection.js';
 
 const routes = new Set(['browse', 'search', 'player', 'music/get_queue', 'playlist/create', 'browse/edit_playlist',
   'like/like', 'subscription/subscribe']);
@@ -15,7 +15,7 @@ const helperErrors = new Set(['ValueError','TypeError','OperationalError','Datab
 const helperSource = /^(?:host|database|albums|actions|imports)\.py:\d{1,6}$/;
 const tools = new Set(['Collection','Add Songs','Random Songs','List Artists','Delete Duplicates','Like Songs']);
 const platforms = new Set(['freebsd','openbsd','linux','win','mac','android']);
-const outcomes = new Set(['In progress with warnings','Stopped with warnings','Finished with warnings','Failed']);
+const outcomes = new Set(['In progress','In progress with warnings','Stopping','Stopped','Stopped with warnings','Finished with warnings','Failed']);
 const version = value => typeof value === 'string' && /^[0-9]{1,5}(?:\.[0-9]{1,5}){0,3}$/.test(value) ? value : 'unknown';
 const http = number => Number.isInteger(number) && number >= 100 && number < 600 ? 'HTTP ' + number : '';
 const count = n => Number.isSafeInteger(n) && n >= 0;
@@ -41,7 +41,7 @@ function describeLists(contents, fields) {
       fields.push(key + ' (' + entries + ' ' + describe(node[key]?.[entries]) + ')');
     }
     if (Array.isArray(node)) pending.push(...node.slice(0, 8));
-    else for (const key of ['singleColumnBrowseResultsRenderer','twoColumnBrowseResultsRenderer',
+    else for (const key of ['singleColumnBrowseResultsRenderer','twoColumnBrowseResultsRenderer','tabbedSearchResultsRenderer',
       'tabs','tabRenderer','content','secondaryContents','sectionListRenderer','contents']) {
       if (key in node) pending.push(node[key]);
     }
@@ -236,6 +236,10 @@ function knownLine(line) {
   const key = line.slice(0,split), value = line.slice(split+2);
   if (counterNames.has(key) || reportCounts.has(key)) return /^\d{1,16}$/.test(value) && count(Number(value));
   if (key === 'Last local operation') return localCalls.has(value) || ['albums.pending','albums.save'].includes(value);
+  if (key === 'Waiting for') {
+    const match = /^(.+) for (\d{1,12}) seconds$/.exec(value);
+    return match && (localCalls.has(match[1]) || routes.has(match[1]));
+  }
   if (key === 'Version' || key === 'Firefox') return value === version(value);
   if (key === 'Platform') return platforms.has(value) || value === 'other';
   if (key === 'Stage') return Object.values(stages).includes(value);
@@ -271,7 +275,8 @@ function warningLines(entry, label) {
 // occurrence if it changed. Repeated failures do not grow the report.
 export function createReport(tool, operation, environment) {
   const started = new Date();
-  const totals = new Map(), recent = [], warnings = new Map();
+  const totals = new Map(), recent = [], warnings = new Map(), pending = new Set();
+  const replies = new WeakMap();
   // Several album reads can be in flight. Another reply may arrive before
   // the failed read finishes saving its status and recording a warning.
   const failedRequests = new WeakMap();
@@ -279,6 +284,11 @@ export function createReport(tool, operation, environment) {
   let stage = operation === 'Connect to the collection' ? stages.dashboard : stages.starting;
   let lastWarning, earlierArtistRead;
   const time = () => new Date().toISOString();
+  function waitingFor(name) {
+    const task = {name, since:Date.now()};
+    pending.add(task);
+    return () => pending.delete(task);
+  }
   function rememberDelays(facts) {
     for (const [source,label] of delays) {
       const delay = facts?.[source];
@@ -294,10 +304,26 @@ export function createReport(tool, operation, environment) {
       if (warningMessages.has(facts?.earlierArtistRead) && warningMessages.has(facts.earlierArtistError))
         earlierArtistRead = [facts.earlierArtistRead, facts.earlierArtistError];
     },
-    database(op) {
+    database(op, track = false, refreshing = false) {
       if (localCalls.has(op)) {
-        lastDatabaseCall = op;
-        stage = stages[op.split('.')[0]];
+        if (!refreshing) {
+          lastDatabaseCall = op;
+          stage = stages[op.split('.')[0]];
+        }
+        if (track) return waitingFor(op);
+      }
+    },
+    sending(endpoint) {
+      if (routes.has(endpoint)) return waitingFor(endpoint);
+    },
+    rejected(reply, error) {
+      const request = replies.get(reply);
+      if (!request) return;
+      failedRequests.set(error, request);
+      if (!request.failed) {
+        request.failed = true;
+        lastFailure = request.note;
+        failures++;
       }
     },
     music(endpoint, body, options, retry, elapsed, reply, error) {
@@ -313,9 +339,9 @@ export function createReport(tool, operation, environment) {
       ].filter(Boolean).join(' · ');
       recent.push(note);
       if (recent.length > 6) recent.shift();
-      if (error || reply?.result?.error || hasErrorAlert(reply?.result?.alerts) ||
-          ['STATUS_FAILED','STATUS_ERROR'].includes(reply?.result?.status) ||
-          (options?.write && editProblem(reply?.result))) {
+      const failed = Boolean(error || failedRead(reply?.result) || (options?.write && editProblem(reply?.result)));
+      if (reply?.result && typeof reply.result === 'object') replies.set(reply.result, {note, stage, failed});
+      if (failed) {
         failures++;
         lastFailure = note;
         if (error && typeof error === 'object') failedRequests.set(error, {note, stage});
@@ -356,6 +382,8 @@ export function createReport(tool, operation, environment) {
         ...lines(totals)
       ];
       if (lastDatabaseCall) report.push('Last local operation: ' + lastDatabaseCall);
+      for (const {name, since} of [...pending].slice(0, 6))
+        report.push('Waiting for: ' + name + ' for ' + Math.max(0, Math.floor((Date.now() - since) / 1000)) + ' seconds');
       if (reason) report.push('', 'Error', ...errorDetails(reason));
       if (earlierArtistRead) report.push('', 'Original Add Songs read before resuming', ...earlierArtistRead);
       const end = [];

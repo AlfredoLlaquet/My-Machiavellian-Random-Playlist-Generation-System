@@ -1,6 +1,6 @@
 import {makeCollectionImporterCore, parseMusicRow} from './cores.js';
 import {albumReader, resolveAlbums} from './albums.js';
-import {hasErrorAlert} from './connection.js';
+import {failedRead} from './connection.js';
 
 export {resolveAlbums};
 
@@ -35,7 +35,7 @@ async function discoverPlaylists(ui) {
   const core = makeCollectionImporterCore({
     post:async (...request) => {
       const page = await ui.post(...request);
-      if (hasErrorAlert(page?.alerts) || page?.error)
+      if (failedRead(page))
         throw new Error('YouTube Music reported an error while listing your playlists.');
       return page;
     }, progress:ui.report,
@@ -90,7 +90,7 @@ export async function readOne(ui, id, label, managedRetry = false) {
   const core = makeCollectionImporterCore({
     post: async (endpoint, body, options) => {
       const page = await ui.post(endpoint, body, {...options,managedRetry});
-      if (hasErrorAlert(page?.alerts) || page?.error)
+      if (failedRead(page))
         throw new Error('YouTube Music reported a problem with this playlist. Its saved songs are unchanged.');
       if (!options?.continuation && body.browseId === 'VL' + id) {
         title = titleFromPage(core, page, id);

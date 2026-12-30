@@ -6,7 +6,26 @@ import {connectMusic, connectDatabase} from '../extension/connection.js';
 import {scanArtists} from '../extension/imports.js';
 import {nativeFixture} from './native-fixture.mjs';
 
-const environment = {app:'5.3.1', firefox:'162.0.2', os:'freebsd'};
+test('Live reports identify unfinished requests without copying private labels or overwriting the last operation', () => {
+  const log = createReport('Add Songs', 'Add missing songs', {});
+  const done = log.database('imports.finish', true);
+  const read = log.sending('search');
+  log.database('imports.private-name', true);
+  log.sending('private-name');
+  const text = log.render('In progress');
+  assert.match(text, /Waiting for: imports.finish for \d+ seconds/);
+  assert.match(text, /Waiting for: search for \d+ seconds/);
+  assert.equal(checkedReport(text), text);
+  assert.doesNotMatch(checkedReport(text + 'Waiting for: private-name for 4 seconds\n'), /private-name/);
+  done();
+  read();
+  const refresh = log.database('imports.status', true, true);
+  assert.match(log.render('Stopping'), /Last local operation: imports.finish\nWaiting for: imports.status/);
+  refresh();
+  assert.doesNotMatch(log.render('Stopped'), /Waiting for:/);
+});
+
+const environment = {app:'5.3.2', firefox:'162.0.2', os:'freebsd'};
 const secret = 'never-copy-this';
 const reply = result => ({ok:true, metadata:{status:200}, result});
 const makeLog = () => createReport('Collection', 'Refresh entire collection', environment);
@@ -134,7 +153,7 @@ test('Private labels, disguised helper errors and hostile saved warnings stay ou
   assert.equal(checkedReport(text), text);
   const injected = [
     'Operation: ' + name, name + ': 2', 'Last local operation: actions.' + name,
-    'HTTP 403 ' + name, 'Version: 5.3.1 ' + name, '#31 · player · attempt 1 · 4 ms · error ' + name,
+    'HTTP 403 ' + name, 'Version: 5.3.2 ' + name, '#31 · player · attempt 1 · 4 ms · error ' + name,
     'Error. ' + name + '. The original wording was omitted to avoid sharing private information.',
     'Extension source lines: ' + name + '/app.js:8', name, name + 'Error'
   ];

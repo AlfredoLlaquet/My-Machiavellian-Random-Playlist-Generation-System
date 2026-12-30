@@ -302,6 +302,27 @@ async function run() {
   const report = await inspectReport();
   check(!/Solo [0-9]|ZZ profile|UC[A-Z]{22}|v[0-9]{10}|https?:|\\/tmp\\//.test(report), "Private details leaked from the log");
   await visit("Add Songs", "Add missing songs");
+  const discard = async () => {
+    const confirmDiscard = window.confirm;
+    window.confirm = text => text.includes("songs already added");
+    button("Discard unfinished operation").click();
+    window.confirm = confirmDiscard;
+    await until(() => idle() && button("Add missing songs"), "discarding the unfinished operation");
+  };
+  get("#import-artists").value = "Private name";
+  button("Add missing songs").click();
+  await until(() => message().startsWith("Saving the lookup result"), "the helper saving a search failure");
+  get("#latest-report").click();
+  const liveSearch = get("#report-text").value;
+  check(liveSearch.includes("Waiting for: imports.stage") && liveSearch.includes("Failed attempts: 1"),
+    "The live report missed a failed reply or the pending save");
+  get("#close-report").click();
+  await until(() => idle() && button("Resume Add Songs"), "the final search failure");
+  check(message().includes("Resume Add Songs") && !message().includes("Looking up"), "Stale search status");
+  const search = await inspectReport();
+  check(search.includes("Failed attempts: 3") && search.includes("Artist and release attempts: 3") &&
+    search.includes("message instead of a list of artists") && !search.includes("Private"), "Incomplete search report");
+  await discard();
   get("#import-artists").value = "UC" + "Q".repeat(22);
   button("Add missing songs").click();
   await until(() => message().startsWith("Waiting for YouTube Music"), "a delayed artist lookup");
@@ -310,15 +331,15 @@ async function run() {
   check(get("#imports").innerText.includes("Unfinished Add Songs operation") &&
     button("Discard unfinished operation") && message().includes("Resume Add Songs"),
     "Missing Add Songs recovery instructions");
-  const confirmDiscard = window.confirm;
-  window.confirm = text => text.includes("songs already added");
-  button("Discard unfinished operation").click();
-  window.confirm = confirmDiscard;
-  await until(() => idle() && button("Add missing songs"), "discarding the unfinished operation");
+  check((await inspectReport()).includes("Result: Stopped"), "Missing final cancellation report");
+  await discard();
   await visit("List Artists", "List artists");
-  await post("disconnect");
+  await post("stall");
   button("List artists").click();
+  await until(() => button("Cancel"), "a stalled request to the helper");
+  button("Cancel").click();
   await until(() => button("Reconnect"), "a disconnected helper");
+  check(get("#process").hidden && message().includes("did not answer after Cancel"), "Stalled Cancel");
   check(button("Download list") && button("View report") && !button("List artists"),
     "Losing the helper must keep exports available and disable new jobs");
   await post("result", "success");
@@ -394,13 +415,16 @@ class Dashboard(Music):
         if self.path == "/allow-credits":
             self.server.allow_credits = True
             return self.send(b"done", "text/plain")
-        if self.path in ("/refuse-report", "/disconnect", "/stale"):
+        if self.path in ("/refuse-report", "/stall", "/stale"):
             (self.server.helper / self.path[1:]).touch()
             return self.send(b"done", "text/plain")
-        name = json.loads(body)["browseId"]
+        request = json.loads(body)
+        name = request.get("browseId") or request["query"]
         self.server.calls.append(name)
         print("Music request", name, flush=True)
-        if name == LIBRARY:
+        if name == "Private name":
+            data = {"contents": {"messageRenderer": {"text": {"simpleText": "Private text"}}}}
+        elif name == LIBRARY:
             cards = [{"gridPlaylistRenderer": {"title": {"simpleText": TITLE}, "playlistId": identifier}}
                      for identifier in ("PLone", "PLtwo")]
             if self.server.calls.count(LIBRARY) > 1:
@@ -466,8 +490,12 @@ def main():
         line = '                    result = database.call('
         source = host.read_text()
         assert source.count(line) == 1
-        host.write_text(source.replace(line, '''                    if (HERE / "disconnect").exists():
-                        return
+        host.write_text(source.replace(line, '''                    if (HERE / "stall").exists():
+                        import time
+                        time.sleep(20)
+                    if request["op"] == "imports.stage" and request["data"].get("error"):
+                        import time
+                        time.sleep(0.9)
                     if request["op"] == "collection.status" and (HERE / "stale").exists():
                         (HERE / "stale").unlink()
                         raise OSError("Simulated failed status read")
@@ -482,7 +510,7 @@ def main():
             assert server.calls[:4] == [LIBRARY, "VLPLone", "VLPLtwo", "VLPLtwo"], server.calls
             assert server.calls[4:8] == [LIBRARY, "VLPLthree", "VLPLone", "VLPLone"], server.calls
             assert sorted(server.calls[8:10]) == ["MPRE_compilation", "MPRE_credits"], server.calls
-            assert server.calls[10:] == [ARTIST, LAST, "UC" + "Q" * 22], server.calls
+            assert server.calls[10:] == [ARTIST, LAST] + ["Private name"] * 3 + ["UC" + "Q" * 22], server.calls
             assert len(list((home / "MMRPGS").glob("*/MMRPGS.sqlite"))) == 1
         finally:
             server.shutdown()

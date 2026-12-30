@@ -2,7 +2,7 @@
 // library playlists or to read a numbered playlist.
 import { makeCollectionArtistsCore, makeCollectionSamplerCore } from './cores.js';
 import { playlistId as addressId, readOne } from './collection.js';
-import { editProblem } from './connection.js';
+import { editProblem, failedRead } from './connection.js';
 import { createImportProgress } from './import-progress.js';
 import { playback, prepareBatch, ratingRun } from './ratings.js';
 
@@ -12,6 +12,12 @@ const videoId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id);
 const playlistId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{2,150}$/.test(id);
 const profileId = id => typeof id === 'string' && /^UC[A-Za-z0-9_-]+$/.test(id);
 const write = { write: true };
+
+async function subscriptionProfile(ui, parser, id) {
+  const reply = await ui.post('browse', {browseId: id});
+  if (failedRead(reply)) throw Error('YouTube Music reported a problem reading the subscription.');
+  return parser.parseSubscription(reply);
+}
 
 export async function drawSongs(ui, { count, percent, checkPlayback }, excluded = new Set()) {
   const sampler = makeCollectionSamplerCore({});
@@ -414,7 +420,7 @@ export async function subscribeArtists(ui, artists) {
     try {
       // Only the artist's header identifies the channel. The Music profile
       // and the subscription channel can have different identifiers.
-      info = parser.parseSubscription(await ui.post('browse', { browseId: artist.id }));
+      info = await subscriptionProfile(ui, parser, artist.id);
     } catch (error) {
       if (error.canceled || error.fatal) throw error;
       checked++;
@@ -514,7 +520,7 @@ export async function checkPendingSubscriptions(ui, artists = [], total) {
       let info;
       try {
         if (!profileId(request.id)) throw Error('The saved artist profile is invalid.');
-        info = parser.parseSubscription(await ui.post('browse', { browseId: request.id }));
+        info = await subscriptionProfile(ui, parser, request.id);
         if (info.channelId !== request.channel) throw Error('This profile now shows a different channel.');
       } catch (error) {
         if (error.canceled || error.fatal) throw error;

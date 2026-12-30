@@ -88,6 +88,8 @@ export async function buildCores() {
       const retry = 'throw Object.assign(e, {fatal:true, retryCatalog:true});';
       let strict = once(walk, 'if (!Array.isArray(items)) return;',
         "if (!Array.isArray(items)) throw Object.assign(new Error('Missing catalog page.'), {fatal:true, retryCatalog:true});");
+      strict = once(strict, '      for (const item of items) {',
+        '      deps.checkList?.(items, endpoint, page);\n      for (const item of items) {');
       strict = once(strict, 'if (mustStop(e)) throw e;\n        }',
         'if (mustStop(e)) throw e;\n          ' + retry + '\n        }');
       strict = once(strict, '} catch {\n        return;', '} catch (e) {\n        ' + retry);
@@ -118,10 +120,18 @@ export async function buildCores() {
         '      albums.linksChecked = (albums.linksChecked || 0) + 1;',
         '    }'
       ].join('\n'));
-      code = once(code, "    for (const r of find(root, 'musicCardShelfRenderer')) consume({ musicCardShelfRenderer: r });",
-        "    if (!find(root, 'musicCardShelfRenderer').length && !find(root, 'musicShelfRenderer').length &&\n" +
-        "        !find(root, 'messageRenderer').length) fail('YouTube Music omitted the artist search results.');\n" +
-        "    for (const r of find(root, 'musicCardShelfRenderer')) consume({ musicCardShelfRenderer: r });");
+      // Only the result sections in the selected tab can identify an artist.
+      // A menu or another tab can have its own shelf, messages and pagination.
+      code = once(code, "    for (const r of find(root, 'musicCardShelfRenderer')) consume({ musicCardShelfRenderer: r });\n" +
+        "    for (const shelf of find(root, 'musicShelfRenderer'))", [
+        "    const sections = root?.sectionListRenderer?.contents ?? [root];",
+        "    if (!Array.isArray(sections) || !sections.some(item => item?.musicCardShelfRenderer ||",
+        "        item?.musicShelfRenderer || (item?.messageRenderer &&",
+        "        /^no (?:results|matches)(?: found)?[.!]?$/i.test(textOf(item.messageRenderer.text).trim()))))",
+        "      fail('YouTube Music omitted the artist search results.');",
+        "    for (const item of sections) if (item?.musicCardShelfRenderer) consume(item);",
+        "    for (const {musicShelfRenderer:shelf} of sections) if (shelf)"
+      ].join('\n'));
       code = once(code, "    for (const scope of scopes)\n      await walk(scope, body,",
         "    if (!scopes.length) fail('YouTube Music omitted the list of releases.');\n" +
         "    for (const scope of scopes)\n      await walk(scope, body,");

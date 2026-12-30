@@ -45,7 +45,7 @@ async function connection(t, respond, options = {}) {
     time += ms;
   };
   const ui = await connectMusic(9, options.checkpoint || (() => {}), delay, options.observe,
-    (...args) => warnings.push(args), {now:() => time, random:() => 0});
+    (...args) => warnings.push(args), {now:() => time, random:() => 0, ...options.clock});
   return {...ui, calls, delays, warnings, network, advance:ms => {time += ms;}};
 }
 
@@ -223,7 +223,7 @@ test('No write receives a network retry, even after a timeout, a closed tab or a
 });
 
 test('The helper must match before the first database operation. A late reply cannot resolve a lost call', async () => {
-  for (const version of ['3.0.1', '3.0.2', '3.0.3', '4.0.0', '5.0.0', '5.1.0', '5.2.0', '5.3.0', null, '5.3.1']) {
+  for (const version of ['3.0.1', '3.0.2', '3.0.3', '4.0.0', '5.0.0', '5.1.0', '5.2.0', '5.3.0', '5.3.1', null, '5.3.2']) {
     let deliver, disconnect, lost;
     const calls = [], sent = deferred();
     const db = connectDatabase({
@@ -231,14 +231,14 @@ test('The helper must match before the first database operation. A late reply ca
       onDisconnect:{addListener:fn => {disconnect = fn;}},
       postMessage:({id, op, version:current, account}) => {
         calls.push(op);
-        assert.equal(current, '5.3.1');
+        assert.equal(current, '5.3.2');
         assert.equal(account, login);
         if (op === 'helper.version') return deliver({id, ok:!!version, result:{version},
           error:'The helper does not recognize this operation. Check the installed version.'});
         sent.resolve(id);
       }
     }, login, reason => {lost = reason;});
-    if (version !== '5.3.1') {
+    if (version !== '5.3.2') {
       await assert.rejects(db('collection.status'), /native\/install.py/);
       await assert.rejects(db('diagnostics.save'), /native\/install.py/);
       assert.deepEqual(calls, ['helper.version']);
@@ -262,7 +262,7 @@ test('A partial reply cannot confirm a save, cross requests or survive a lost co
       onMessage:{addListener:fn => {deliver = fn;}},
       onDisconnect:{addListener:fn => {disconnect = fn;}},
       postMessage:({id, op}) => {
-        if (op === 'helper.version') return deliver({id, ok:true, result:{version:'5.3.1'}});
+        if (op === 'helper.version') return deliver({id, ok:true, result:{version:'5.3.2'}});
         if (op === 'collection.status') return deliver({id, ok:true, result:'other'});
         sent.resolve(id);
       }
@@ -354,7 +354,7 @@ function nativePort() {
     calls, onMessage:{addListener:fn => {receive = fn;}}, onDisconnect:{addListener:fn => {disconnect = fn;}},
     postMessage:message => {
       calls.push(message);
-      if (message.op === 'helper.version') receive({id:message.id, ...success({version:'5.3.1'})});
+      if (message.op === 'helper.version') receive({id:message.id, ...success({version:'5.3.2'})});
     },
     reply:result => receive({id:calls.at(-1).id, ...success(result)}),
     disconnect:() => disconnect()
@@ -364,6 +364,90 @@ function nativePort() {
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const labels = port => port.calls.map(call => call.op);
 const savedStatus = {path:'isolated test directory', refresh:{job:'original'}};
+
+function timers() {
+  const active = new Map();
+  return {
+    setTimeout(fn, ms) { active.set(fn, ms); return fn; },
+    clearTimeout(fn) { active.delete(fn); },
+    expire(ms) {
+      assert.deepEqual([...active.values()], [ms]);
+      const callback = active.keys().next().value;
+      active.delete(callback);
+      callback();
+    },
+    empty() { assert.equal(active.size, 0); }
+  };
+}
+
+test('Cancel releases a stalled search and addresses only the outstanding read in the Music tab', async t => {
+  const clock = timers(), reply = deferred();
+  const ui = await connection(t, () => reply.promise, {clock});
+  const pending = ui.post('search', {});
+  await turn();
+  ui.cancelPending();
+  await assert.rejects(pending, error => error.canceled && !error.unsent);
+  assert.deepEqual(ui.calls.map(c => c.type), ['music','cancelRead']);
+  assert.ok(ui.calls[0].readId);
+  assert.equal(ui.calls[1].readId, ui.calls[0].readId);
+  reply.resolve(success('late'));
+  assert.equal(await ui.post('browse', {}), 'late');
+  assert.notEqual(ui.calls[2].readId, ui.calls[0].readId);
+  clock.empty();
+});
+
+test('Cancel keeps the confirmation of a sent edit and never replays a missing response', async t => {
+  const clock = timers(), first = deferred(), second = deferred();
+  const ui = await connection(t, (message, number) => [first, second][number - 1].promise, {clock});
+  const sent = ui.post('browse/edit_playlist', {}, write);
+  await turn();
+  ui.cancelPending();
+  first.resolve(success('confirmed'));
+  assert.equal(await sent, 'confirmed');
+  const lost = ui.post('browse/edit_playlist', {}, write);
+  await turn();
+  ui.cancelPending();
+  clock.expire(3000);
+  await assert.rejects(lost, error => error.canceled && error.uncertain && !error.definite && !error.unsent);
+  second.resolve(success('late'));
+  assert.equal(ui.calls.length, 2);
+  clock.empty();
+});
+
+test('A silent tab cannot hold a dashboard open indefinitely or delay a playlist edit for a missing rating', async t => {
+  const clock = timers();
+  const ui = await connection(t, () => deferred().promise, {clock});
+  const rating = ui.post(queue, batch);
+  await turn();
+  clock.expire(7000);
+  await assert.rejects(rating, error => !error.fatal && error.name === 'TimeoutError');
+  const edit = ui.post('playlist/create', {}, write);
+  await turn();
+  clock.expire(50000);
+  await assert.rejects(edit, error => error.fatal && !error.unsent && !error.definite);
+  assert.equal(ui.calls.length, 2);
+  clock.empty();
+});
+
+test('An unanswered local operation ends with Reconnect and never repeats a transaction', async () => {
+  for (const stopping of [false, true]) {
+    const port = nativePort(), clock = timers(), lost = [];
+    const db = connectDatabase(port, login, error => lost.push(error), () => assert.fail(), null, clock);
+    const request = db('imports.finish');
+    await turn();
+    if (stopping) db.stopping(true);
+    const queued = db('imports.status');
+    await turn();
+    clock.expire(stopping ? 4000 : 120000);
+    for (const task of [request, queued])
+      await assert.rejects(task, error => error.canceled === stopping && error.nativeOperation === 'imports.finish');
+    port.reply(savedStatus);
+    assert.equal(lost.length, 1);
+    assert.match(lost[0].message, /Reconnect/);
+    assert.deepEqual(labels(port), ['helper.version', 'imports.finish', 'imports.status']);
+    clock.empty();
+  }
+});
 
 test('Only interrupted local queries can reconnect once, preserving identity and ignoring late replies', async () => {
   const first = nativePort(), second = nativePort(), warnings = [], lost = [];
@@ -381,7 +465,7 @@ test('Only interrupted local queries can reconnect once, preserving identity and
   second.reply(savedStatus);
   await turn();
   assert.deepEqual(labels(second), ['helper.version', 'collection.status', 'collection.search']);
-  assert.ok(second.calls.every(call => call.account === login && call.version === '5.3.1'));
+  assert.ok(second.calls.every(call => call.account === login && call.version === '5.3.2'));
   assert.deepEqual(second.calls.at(-1).data, {text:'test'});
   second.reply(['fresh']);
   assert.deepEqual(await query, ['fresh']);

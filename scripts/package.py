@@ -161,10 +161,12 @@ unfinished playlists and continues any requested credits. Read missing
 album credits works separately without reading playlists. End refresh
 discards the remaining refresh instructions and keeps completed results.
 
-When View report appears, select it to see diagnostic details. Use
-Copy diagnostic report or Save diagnostic report as a text file. MMRPGS
-sends nothing automatically. Latest diagnostic report opens the last
-report saved for this account.
+During a run, click Latest diagnostic report in the sidebar to see
+which requests are still waiting for an answer. Close the preview and
+open it again to see the latest progress. After a warning, cancellation
+or error, click View report. Use Copy diagnostic report or Save diagnostic
+report as a text file before reconnecting if the helper stopped answering.
+MMRPGS sends nothing automatically.
 
 For the five tools and their recovery controls, see the full guide at
 https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/blob/v{version}/README.md

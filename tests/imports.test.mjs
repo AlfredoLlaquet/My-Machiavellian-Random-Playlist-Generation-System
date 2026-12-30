@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {addMissingSongs, scanArtists, addFromCatalog, checkSavedAdditions} from '../extension/imports.js';
 import {createImportProgress, importStatistics, operationStatistics} from '../extension/import-progress.js';
 import {refreshPlaylist} from '../extension/collection.js';
-import {createReport} from '../extension/diagnostics.js';
+import {checkedReport, createReport} from '../extension/diagnostics.js';
 import {nativeFixture as fixture} from './native-fixture.mjs';
 import {makeCollectionImporterCore} from '../extension/cores.js';
 
@@ -603,6 +603,86 @@ test('An album title without its address cannot reopen the artist or hide anothe
   assert.equal(reads.filter(id => id === 'MPRE_good').length, 1);
 });
 
+const notice = simpleText => ({messageRenderer:{text:{simpleText}}});
+
+test('Add Songs uses the selected results even when other parts of the reply contain warnings', async t => {
+  const ui = await fixture(t);
+  const {warnings} = recordDiagnostics(ui);
+  const shelf = {musicShelfRenderer:{contents:[notice('Showing results near you.'), card('Duo', first)]}};
+  const selected = {sectionListRenderer:{contents:[notice('Top results'), shelf]}};
+  const menus = {musicShelfRenderer:{contents:[card('Duo', second), notice('Service unavailable.')]}};
+  const calls = [];
+  ui.post = async (endpoint, body) => {
+    calls.push(body.browseId || endpoint);
+    if (endpoint === 'search') return {contents:{tabbedSearchResultsRenderer:{tabs:[
+      {tabRenderer:{content:notice('Something went wrong.')}},
+      {tabRenderer:{selected:true, content:{...selected, menu:menus}}}
+    ]}}};
+    if (body.browseId === first) return {...profile(first, 'Duo', ['MPRE_one']), menu:menus};
+    if (body.browseId === 'MPRE_one') return album([notice('Available tracks'), track(1, first, 'Duo')], first, 'Duo');
+    if (endpoint === 'playlist/create') return {playlistId:'PLone'};
+    if (endpoint === 'browse/edit_playlist') return added(body.actions);
+    throw Error('Unexpected request.');
+  };
+  assert.equal((await addMissingSongs(ui, 'Duo')).added, 1);
+  assert.deepEqual(calls, ['search',first,'MPRE_one','playlist/create','browse/edit_playlist']);
+  assert.deepEqual(warnings, []);
+});
+
+test('Three unsuccessful searches preserve the previous queue, end the lookup and explain all attempts', async t => {
+  const ui = await fixture(t);
+  ui.post = async (endpoint, body) => body.browseId === first ? profile(first, 'Duo', ['MPRE_one']) :
+    album([track(1, first, 'Duo')], first, 'Duo');
+  const previous = await scanArtists(ui, first);
+  const log = createReport('Add Songs','Add missing songs',{app:'5.3.2',firefox:'162',os:'linux'});
+  const updates = [], waits = [];
+  ui.activity = ui.report = text => updates.push(text);
+  ui.delay = ms => waits.push(ms);
+  ui.progress = facts => log.progress(facts);
+  ui.warn = (...args) => log.warn(...args);
+  ui.rejectedRead = (...args) => log.rejected(...args);
+  ui.post = async (endpoint, body, options) => {
+    const result = {contents:notice('Private warning text')};
+    log.music(endpoint, body, options, 0, 100, {metadata:{status:200}, result});
+    return result;
+  };
+  assert.equal(await addMissingSongs(ui, 'Private name', previous.id), null);
+  assert.equal(waits.length, 2);
+  assert.match(updates.at(-2), /Saving the lookup/);
+  assert.match(updates.at(-1), /Resume Add Songs/);
+  const report = log.render('Finished with warnings');
+  assert.equal(checkedReport(report), report);
+  assert.match(report, /Failed attempts: 3/);
+  assert.match(report, /Artist and release attempts: 3/);
+  assert.match(report, /message instead of a list of artists/);
+  assert.match(report, /#3 · search · attempt 1 · HTTP 200/);
+  assert.doesNotMatch(report, /Private/);
+  await ui.restart();
+  const {scan, last} = await ui.db('imports.status');
+  assert.equal(last.id, previous.id);
+  assert.equal(last.remaining, 1);
+  assert.equal(scan.unfinished, 1);
+  ui.post = async () => ({contents:notice('No results found.')});
+  assert.equal((await addMissingSongs(ui)).skipped, 1);
+});
+
+test('A failed status, an error alert or a damaged results list prevents automatic selection', async t => {
+  for (const extra of [{status:'STATUS_ERROR'}, {alerts:[{alertRenderer:{type:'ERROR'}}]},
+    {error:{code:502}}, {row:notice('Some results could not be loaded.')},
+    {row:{messageRenderer:{type:'ERROR',text:{simpleText:'No results.'}}}}]) {
+    const ui = await fixture(t);
+    const {row, ...fields} = extra;
+    const attempts = [];
+    ui.post = async endpoint => {
+      attempts.push(endpoint);
+      return {...fields, contents:{musicShelfRenderer:{contents:[card('Duo', first), ...(row ? [row] : [])]}}};
+    };
+    assert.equal(await addMissingSongs(ui, 'Duo'), null);
+    assert.deepEqual(attempts, ['search','search','search']);
+    assert.equal((await ui.db('imports.status')).scan.unfinished, 1);
+  }
+});
+
 test('A damaged second search page cannot make the first namesake the only match', async t => {
   const ui = await fixture(t);
   recordDiagnostics(ui);
@@ -611,8 +691,8 @@ test('A damaged second search page cannot make the first namesake the only match
   ui.post = async (endpoint, body) => {
     if (endpoint !== 'search') return profile(body.browseId, 'Duo', []);
     if (!body.continuation) return {contents:{musicShelfRenderer:{contents:[card('Duo', first), next]}}};
-    return {continuationContents:{musicShelfContinuation:{contents:[broken ?
-      {messageRenderer:{text:{simpleText:'Service unavailable.'}}} : card('Duo', second)]}}};
+    return {continuationContents:{musicShelfContinuation:{contents:broken ?
+      [notice('Service unavailable.')] : [notice('More results'), card('Duo', second)]}}};
   };
   assert.equal(await scanArtists(ui, 'Duo'), null);
   assert.equal((await ui.db('imports.status')).scan.unfinished, 1);

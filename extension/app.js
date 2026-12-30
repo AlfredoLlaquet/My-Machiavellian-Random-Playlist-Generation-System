@@ -22,7 +22,7 @@ function el(tag, attrs = {}, ...children) {
 }
 
 let active = 'collection', current, disconnected = false, updating = true;
-let collectionLock;
+let collectionLock, cancelMusic;
 let database, lastReport = '';
 const environment = {app:browser.runtime.getManifest().version};
 const navigation = document.querySelector('nav');
@@ -33,7 +33,8 @@ const storageNotice = byId('report-storage');
 const newReport = title => createReport(tools.find(tool => tool[0] === active)[1], title, environment);
 function preview() {
   byId('preview-actions').lastChild.textContent = '';
-  byId('report-text').value = lastReport;
+  // Capture the current operation on demand, even while the helper is busy.
+  byId('report-text').value = current && !disconnected ? liveReport(current) : lastReport;
   if (!dialog.open) dialog.showModal();
 }
 byId('latest-report').onclick = preview;
@@ -91,13 +92,21 @@ async function saveReport(text, finished = true) {
     if (text === lastReport && finished) storageNotice.hidden = false;
   }
 }
+function liveReport(job) {
+  return job.log.render(job.canceled ? 'Stopping' : job.log.warnings ? 'In progress with warnings' : 'In progress');
+}
+function snapshot(job) {
+  if (job !== current || job.finishing || disconnected || job.saving || !job.log.warnings) return;
+  job.saving = true;
+  void saveReport(liveReport(job), false).finally(() => { job.saving = false; });
+}
 function warn(message, facts, reason, earlierDiscovery, privateMessage) {
   if (!current || disconnected) return;
   current.log.warn(message, facts, reason, earlierDiscovery);
   // Private details belong in the operation log, never in the shared report or status bar.
   current.monitor?.record(privateMessage || message);
   // A refresh may run for hours. Save the first warning before reading further.
-  if (current.log.warnings === 1) void saveReport(current.log.render('In progress with warnings'), false);
+  if (current.log.warnings === 1) snapshot(current);
 }
 const refreshers = [];
 const sleep = n => new Promise(resolve => setTimeout(resolve, n));
@@ -117,6 +126,7 @@ function error(reason) {
 function lost(reason) {
   if (disconnected) return;
   disconnected = true;
+  cancelMusic?.();
   collectionLock?.reset();
   byId('stale').hidden = true;
   byId('start').hidden = false;
@@ -164,6 +174,9 @@ async function refresh() {
   }
 }
 async function checkpoint() {
+  // The canceled job cannot start more work. Its recovery controls still
+  // need the saved information, including every page of the artist list.
+  if (current?.finishing && !disconnected) return;
   while (current?.paused && !current.canceled && !disconnected) {
     if (!current.pauseReached) {
       current.pauseReached = true;
@@ -213,6 +226,11 @@ function report(message) {
   if (current) showActivity(current);
   else show(message, 'circle-check');
 }
+function activity(message) {
+  if (!current || disconnected) return;
+  current.detail = message;
+  showActivity(current);
+}
 function recoveryControl(job) {
   if (sections.hidden) return;
   if (active === 'imports') return [...byId(active).querySelectorAll('button.primary:enabled')]
@@ -253,6 +271,8 @@ async function run(title, action) {
   const origin = document.activeElement;
   const keyboard = sections.contains(origin) && origin.matches(':focus-visible');
   const job = current = {title, detail:'', waits:new Set(), canceled:false, paused:false, log:newReport(title)};
+  byId('latest-report').hidden = false;
+  const timer = setInterval(() => snapshot(job), 5000);
   const unlock = lockControls();
   actions.hidden = storageNotice.hidden = true;
   byId('pause').textContent = 'Pause';
@@ -266,26 +286,37 @@ async function run(title, action) {
     catch (reason) { failure = reason; }
     if (disconnected) return;
     job.finishing = true;
-    byId('pause').disabled = byId('stop').disabled = true;
-    show('Updating the dashboard from your saved collection…', 'activity');
+    byId('pause').disabled = true;
+    show(job.canceled ? 'Stopping and checking your saved progress…' :
+      'Updating the dashboard from your saved collection…', 'activity');
     try { await refresh(); }
     catch (reason) { stale = reason; }
     if (disconnected) return;
+    if (job.canceled && !failure) failure = Object.assign(new Error('Stopped.'), {canceled:true});
     const {log, detail} = job;
     if (stale) log.warn('MMRPGS could not update the dashboard controls.', {}, stale);
     if (failure && !failure.canceled) await error(failure);
     else {
-      const result = failure?.canceled ? stopped() : detail === title + '…' ? 'Ready.' : detail;
+      let result = failure?.canceled ? (failure.uncertain ? failure.message + ' ' : '') + stopped() :
+        detail === title + '…' ? 'Ready.' : detail;
       if (stale) {
         await saveReport(log.render('Failed', stale));
-        show(result + ' ' + stale.message + ' Choose Reload saved progress to update the controls.', 'circle-x');
+        if (!disconnected) show(result + ' ' + stale.message + ' Choose Reload saved progress to update the controls.', 'circle-x');
       } else {
-        if (log.warnings)
-          await saveReport(log.render(failure ? 'Stopped with warnings' : 'Finished with warnings'));
+        if (log.warnings || failure)
+          await saveReport(log.render(failure ? log.warnings ? 'Stopped with warnings' : 'Stopped' : 'Finished with warnings', failure));
+        if (!disconnected && job.canceled && !failure) {
+          failure = Object.assign(new Error('Stopped.'), {canceled:true});
+          result = stopped();
+          await saveReport(log.render('Stopped with warnings', failure));
+        }
         if (!disconnected) show(result, failure ? 'circle-stop' : 'circle-check');
       }
     }
   } finally {
+    clearInterval(timer);
+    database?.stopping(false);
+    byId('latest-report').hidden = !lastReport;
     const problem = failure || stale || (disconnected && new Error('The local helper disconnected.'));
     if (failure?.fatal) collectionLock?.reset();
     if (job.monitor && failure && !failure.canceled && !disconnected && !stale) {
@@ -317,12 +348,15 @@ byId('pause').onclick = () => {
   else showActivity(current);
 };
 byId('stop').onclick = () => {
-  if (!current || current.finishing || current.canceled) return;
+  if (!current || current.canceled) return;
   current.canceled = true;
-  current.monitor?.record('Cancel requested. Waiting for outstanding requests.');
+  current.monitor?.record('Cancel requested. Checking saved progress.');
+  cancelMusic?.();
+  database?.stopping(true);
+  snapshot(current);
   current.paused = false;
   byId('pause').disabled = byId('stop').disabled = true;
-  show('Stopping after the current request…', 'activity');
+  show('Stopping and checking your saved progress…', 'activity');
 };
 byId('retry').onclick = () => location.reload();
 byId('open-source').onclick = async event => {
@@ -382,7 +416,8 @@ async function start() {
       }
     }
     catch { /* Recording a reply must never change the result of a write. */ }
-  }, warn);
+  }, warn, {}, endpoint => current?.log.sending(endpoint));
+  cancelMusic = music.cancelPending;
   // Reconnect and browser reload both return to this history entry. Bind the
   // dashboard to the original account before opening any database. Keep the
   // account digest out of the URL and the diagnostic report.
@@ -394,12 +429,14 @@ async function start() {
     collectionLock?.reset();
     warn(...args);
   });
-  const db = (op, data) => {
-    if (current && !current.finishing) current.log.database(op);
-    return database(op, data);
+  const db = async (op, data) => {
+    const done = current?.log.database(op, true, current.finishing);
+    try { return await database(op, data); }
+    finally { done?.(); }
   };
   const ui = {
-    ...music, db, el, report, error, run, checkpoint, delay, warn,
+    ...music, db, el, report, activity, error, run, checkpoint, delay, warn,
+    rejectedRead:(reply, error) => current?.log.rejected(reply, error),
     watch(monitor) {
       current.monitor = monitor;
       monitor.begin(current.title);

@@ -6,6 +6,7 @@
   if (location.origin !== origin || globalThis.mmrpgsActive) return;
   globalThis.mmrpgsActive = true;
   const page = window.wrappedJSObject;
+  const reads = new Map();
   const setting = name => page.ytcfg?.get?.(name) ?? page.yt?.config_?.[name];
   const blocked = message => Object.assign(new Error(message), {fatal: true});
   const digest = async (algorithm, value) => {
@@ -67,7 +68,7 @@
     const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
     return ms > 0 ? Math.min(ms, Number.MAX_SAFE_INTEGER - Date.now()) : 0;
   }
-  async function handle(message, metadata) {
+  async function handle(message, metadata, controller) {
     const initial = identity();
     const account = await digest('SHA-256', initial);
     const check = () => {
@@ -109,7 +110,7 @@
     }
     check();
     if (sessionCookie() !== sid) throw blocked('The Music session changed. Reopen MMRPGS from the original account.');
-    const controller = new AbortController();
+    if (controller.signal.aborted) throw blocked('Stopped reading YouTube Music.');
     const timer = setTimeout(() => controller.abort(), ratings ? 5000 : 45000);
     try {
       // Firefox's content.fetch uses the website's origin and its cookie jar.
@@ -158,15 +159,22 @@
     } finally { clearTimeout(timer); }
   }
   browser.runtime.onMessage.addListener((message, sender) => {
-    if (sender.id !== browser.runtime.id || !sender.url?.startsWith(browser.runtime.getURL('app.html') + '?') ||
-        !['connect','music'].includes(message?.type)) return;
+    if (sender.id !== browser.runtime.id || !sender.url?.startsWith(browser.runtime.getURL('app.html') + '?')) return;
+    if (message?.type === 'cancelRead') {
+      reads.get(message.readId)?.abort();
+      return;
+    }
+    if (!['connect','music'].includes(message?.type)) return;
+    const controller = new AbortController();
+    const read = !message.write && typeof message.readId === 'string';
+    if (read) reads.set(message.readId, controller);
     const metadata = {};
-    return handle(message, metadata).then(result => ({ok:true, result, metadata}), error => ({
+    return handle(message, metadata, controller).then(result => ({ok:true, result, metadata}), error => ({
       ok:false, error: error.fatal ? error.message :
         metadata.timeout ? 'YouTube Music took too long to reply.' :
         metadata.network ? 'Firefox could not reach YouTube Music.' :
         metadata.invalidJson ? 'YouTube Music returned an unreadable reply.' : error.message,
       httpStatus:error.httpStatus, fatal:!!error.fatal, unsent:!error.sent, metadata
-    }));
+    })).finally(() => { if (read) reads.delete(message.readId); });
   });
 })();

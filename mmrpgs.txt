@@ -5,7 +5,7 @@ Maintenance and development rules
 1. Project scope and authority
 ------------------------------
 
-MMRPGS 5.3.1 combines the five Music tools in one Firefox extension.
+MMRPGS 5.3.2 combines the five Music tools in one Firefox extension.
 A local Python 3.11 or newer helper keeps separate SQLite databases
 per account. Only explicit refresh and recovery requests may fetch
 collection playlists. A completed artist scan survives independently
@@ -141,6 +141,11 @@ and drawing a sample must never launch a collection scan. Pause stops
 issuing requests after outstanding work settles. Resume continues that run.
 Cancel also interrupts waits and leaves confirmed results and uncertain
 edits on disk. Check for cancellation before dispatch and after every wait.
+Cancel outstanding reads by their request IDs. Give a sent edit up to
+three seconds to answer after cancellation. Save a confirmation if it
+arrives. Keep an unanswered edit available for verification. If the
+helper goes silent for four seconds after Cancel, close the connection
+and offer Reconnect. Never repeat a local change after losing its reply.
 
 Allow five seconds for each Random Songs rating request. Give every
 other Music request 45 seconds. A 401 response or evidence that the
@@ -260,7 +265,11 @@ Never display a warning strip or append a warning count to the result.
 Keep the normal completion check mark even when some items were skipped.
 Show the actual totals, outstanding work and recovery controls. Distinguish
 pause, cancellation and errors that stop the operation. Save the first warning promptly
-and finish the report after any warning or error, including a recovery.
+and update it every five seconds while work continues. Allow a live
+preview before any warning, including the names and ages of pending
+requests. Count replies rejected by the artist search parser as failed
+attempts even when the HTTP status was 200. Finish the report after a
+warning, cancellation or error, including a recovery.
 Preserve the previous report on a clean run. Keep one report per account
 in SQLite. Use fixed operation and stage labels, numeric counts, waits
 and recognized reply fields. Keep the first example of each warning type,
@@ -312,6 +321,13 @@ The diagnostic report may use fixed labels and numeric counts only.
   lookup. Then check names against every profile, including excluded and
   undecided namesakes. On restart, process saved profiles before looking
   up another artist. A failed lookup must leave other artists free to run.
+  Read the artist results in the selected tab, including all their pages.
+  Ignore unrelated notices. An error on a later page can hide another
+  artist with the same name. Never choose the first artist in that case.
+  If the only requested lookup fails, leave it available to resume after
+  the last automatic attempt. Keep the previous queue. Distinguish a
+  failed lookup from a completed search with no matching artist.
+  Show when Add Songs saves a lookup or finishes a scan.
 
   Save the release IDs on each catalog page before fetching its continuation.
   Read the first release and begin adding eligible songs immediately.
@@ -682,7 +698,7 @@ For a new version, set matching versions in extension/manifest.json and
 native/host.py. Check the fallback version in extension/connection.js,
 the tests, scripts/package.py, README.md, mmrpgs.txt and BETTER_AGENTS.md.
 Update the packaged instructions, links and module lists. Keep previous
-release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0 and 5.3.0
+release archives and checksums intact. Use the original 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0, 5.3.0 and 5.3.1
 archives in installers for upgrade tests. Never include a profile,
 private database, credentials or test data in the archive.
 
@@ -726,7 +742,7 @@ and contents of each member. Test the distribution itself every time.
 For changes to the extension, helper or package, run these browser checks
 from the project directory on FreeBSD. Repeat them with the candidate ZIP.
 Extract the entire archive and copy all three scripts into a tests folder
-inside the extracted MMRPGS-5.3.1 folder. Run the same commands from that
+inside the extracted MMRPGS-5.3.2 folder. Run the same commands from that
 folder. Use the extension and helper supplied by the ZIP without rebuilding
 or copying any other program files into the extracted folder.
 
@@ -791,7 +807,7 @@ and an interrupted write. Confirm that completed reads and additions
 survive reopening. Check the visible log, clipboard, counters, backup
 selection and deletion with the simulated website.
 
-Verify upgrades from the 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0 and 5.3.0 downloads.
+Verify upgrades from the 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0, 5.3.0 and 5.3.1 downloads.
 For each version, use a disposable home with a custom collection folder.
 Save a backup with unfinished work. Follow the README update procedure.
 Check version mismatches, a second account, the album choice or its
