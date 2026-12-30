@@ -609,7 +609,7 @@ test('Add Songs uses the selected results even when other parts of the reply con
   const ui = await fixture(t);
   const {warnings} = recordDiagnostics(ui);
   const shelf = {musicShelfRenderer:{contents:[notice('Showing results near you.'), card('Duo', first)]}};
-  const selected = {sectionListRenderer:{contents:[notice('Top results'), shelf]}};
+  const selected = {sectionListRenderer:{contents:[notice('Top results'), {itemSectionRenderer:{contents:[shelf]}}]}};
   const menus = {musicShelfRenderer:{contents:[card('Duo', second), notice('Service unavailable.')]}};
   const calls = [];
   ui.post = async (endpoint, body) => {
@@ -668,7 +668,7 @@ test('Three unsuccessful searches preserve the previous queue, end the lookup an
 
 test('A failed status, an error alert or a damaged results list prevents automatic selection', async t => {
   for (const extra of [{status:'STATUS_ERROR'}, {alerts:[{alertRenderer:{type:'ERROR'}}]},
-    {error:{code:502}}, {row:notice('Some results could not be loaded.')},
+    {error:{code:502}}, {row:notice('Some results could not be loaded.')}, {row:{alertRenderer:{type:'ERROR'}}},
     {row:{messageRenderer:{type:'ERROR',text:{simpleText:'No results.'}}}}]) {
     const ui = await fixture(t);
     const {row, ...fields} = extra;

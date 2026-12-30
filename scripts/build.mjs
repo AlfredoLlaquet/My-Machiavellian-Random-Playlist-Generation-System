@@ -85,7 +85,7 @@ await buildCores();
 // Read the actual strings with the same parser that builds the bookmarklets.
 const labels = {
   messages: new Set(), warningMessages: new Set(), counterNames: new Set(),
-  operationNames: new Set(), localCalls: new Set(['helper.version', 'imports.issues'])
+  operationNames: new Set(), localCalls: new Set(['helper.version', 'imports.issues', 'diagnostics.save'])
 };
 function literal(node) {
   if (node?.type === 'Literal' && typeof node.value === 'string') return node.value;

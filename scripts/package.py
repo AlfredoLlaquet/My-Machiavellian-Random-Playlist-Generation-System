@@ -99,6 +99,11 @@ artist, it reads that artist's releases and can add songs credited to
 that channel. It checks credits that give only a name after looking up
 all the artists. Two different artists can share a name.
 
+If YouTube Music returns an incomplete list of matches, Add Songs retries
+the search. If the only lookup fails, Add Songs keeps your previous scan.
+Choose Resume Add Songs to retry or Discard unfinished operation to enter
+a different name or a channel ID.
+
 Add Songs keeps usable entries when a link or track is missing. The progress
 panel shows how many songs Music has confirmed. Copy entire log includes
 the whole current run, including artist and playlist names.

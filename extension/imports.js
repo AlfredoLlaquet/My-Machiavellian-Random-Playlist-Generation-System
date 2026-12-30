@@ -30,6 +30,8 @@ async function savedChoices(ui) {
 // A response can contain several tabs, menus and unrelated notices. Look at
 // the selected results and the pages that actually extend those results.
 function checkMessages(core, entries, search, continuation = false) {
+  if (entries.some(item => item?.alertRenderer?.type === 'ERROR' || item?.alertWithButtonRenderer?.type === 'ERROR'))
+    throw problem('An error alert interrupted the list. YouTube Music may have omitted results.');
   const notices = entries.filter(entry => entry?.messageRenderer);
   if (!notices.length) return;
   const hasRows = entries.some(entry => entry && (entry.musicResponsiveListItemRenderer ||
@@ -37,7 +39,7 @@ function checkMessages(core, entries, search, continuation = false) {
     entry.musicCarouselShelfRenderer || entry.gridRenderer || entry.musicPlaylistShelfRenderer));
   for (const {messageRenderer} of notices) {
     const text = core.textOf(messageRenderer.text).trim();
-    const empty = /^no (?:results|matches)(?: found)?[.!]?$/i.test(text);
+    const empty = noMatches(text);
     if (empty && messageRenderer.type !== 'ERROR' && search && !continuation && !hasRows) continue;
     // Unknown messages replacing results cannot prove the search was empty.
     // Do not infer a single artist from the first half of a failed search.
@@ -49,6 +51,21 @@ function checkMessages(core, entries, search, continuation = false) {
       throw problem('A message interrupted the list of releases or tracks.');
     }
   }
+}
+
+function noMatches(text) {
+  return /^no (?:results|matches)(?: found)?[.!]?$/i.test(text);
+}
+
+function searchSections(core, root) {
+  const sections = root?.sectionListRenderer?.contents ?? [root];
+  if (!Array.isArray(sections)) throw problem('YouTube Music omitted the artist search results.');
+  const results = sections.flatMap(section => section?.itemSectionRenderer?.contents ?? [section]);
+  checkMessages(core, results, true);
+  if (!results.some(item => item?.musicCardShelfRenderer || item?.musicShelfRenderer ||
+      noMatches(core.textOf(item?.messageRenderer?.text).trim())))
+    throw problem('YouTube Music omitted the artist search results.');
+  return results;
 }
 
 function catalogReader(ui, choices) {
@@ -71,7 +88,7 @@ function catalogReader(ui, choices) {
       if (failedRead(result)) throw problem('YouTube Music marked this request as unsuccessful.');
       const root = core.primary(result);
       const next = Boolean(body.continuation || options?.continuation);
-      if (root) {
+      if (root && (endpoint !== 'search' || next)) {
         const sections = root.sectionListRenderer?.contents;
         checkMessages(core, Array.isArray(sections) ? sections : [root], endpoint === 'search', next);
       }
@@ -87,6 +104,7 @@ function catalogReader(ui, choices) {
   const reader = {post, rejected:ui.rejectedRead};
   const core = reader.core = makeCollectionImporterCore({
     post, pageRead: () => reader.pageRead?.(), loadChoices: () => choices,
+    searchSections: root => searchSections(core, root),
     checkList: (items, endpoint, page) => checkMessages(core, items, endpoint === 'search', page > 0),
     previewFailure: error => ui.warn?.('An artist preview was unavailable. Add Songs kept the search matches.', {}, error)
   });
@@ -485,7 +503,8 @@ export async function scanArtists(ui, request, replace, writer) {
       }
       if (!writer) await readArtists(knownProfiles());
       if (writer && scan.requested === 1 && !scan.resolved && failures.get('input:0')?.due === 0) {
-        ui.report('Add Songs could not identify the artist. No songs were added. Choose Resume Add Songs to retry ' +
+        ui.unfinished?.();
+        ui.report('Add Songs could not finish the artist lookup. No songs were added. Choose Resume Add Songs to retry ' +
           'or Discard unfinished operation to enter another name or channel ID.');
         return null;
       }
@@ -576,6 +595,7 @@ function waitingForCollection(status) {
 }
 
 export async function addFromCatalog(ui, job, writer = {after: 0, refused: [], rejectedSongs: 0}) {
+  await ui.checkpoint();
   const status = await ui.db('imports.status');
   if (status.last?.id !== job) throw problem('This artist request has changed. Check the latest scan in Add Songs.');
   reportAdditions(ui, status.last);

@@ -27,6 +27,15 @@ async function collection(t, size) {
   return ui;
 }
 
+test('A failed reply cannot supply an album credit even when it contains a header', async t => {
+  const ui = await collection(t,1);
+  ui.post = async () => ({...page('Unverified'), status:'STATUS_ERROR'});
+  const reader = await albumReader(ui);
+  await reader.step();
+  assert.equal(reader.status().unavailable, 1);
+  assert.equal(reader.status().saved, 0);
+});
+
 test('Deferred albums do not hide album 25. Only exhausted reads need a manual retry', async t => {
   const ui = await collection(t, 27);
   const order = [], messages = [];

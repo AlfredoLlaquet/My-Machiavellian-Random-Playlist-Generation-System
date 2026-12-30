@@ -32,6 +32,17 @@ const makeLog = () => createReport('Collection', 'Refresh entire collection', en
 const libraryWarning = 'MMRPGS could not read the next page of your library. This refresh uses the numbered playlists it found and keeps all other saved playlists.';
 const albumWarning = 'YouTube Music did not identify an artist for an album.';
 
+test('A canceled search and an unresponsive helper are separate events in a saved report', () => {
+  const log = createReport('Add Songs', 'Add missing songs', environment);
+  log.music('search', {query:secret}, {}, 0, 100, null, {canceled:true});
+  const saved = log.render('Failed', {nativeOperation:'imports.stage', fatal:true});
+  assert.match(saved, /Failed attempts: 0/);
+  assert.match(saved, /search · attempt 1 · 100 ms · Canceled/);
+  assert.match(saved, /Local request that failed: imports.stage/);
+  assert.equal(checkedReport(saved), saved);
+  assert.doesNotMatch(checkedReport(saved + 'Local request that failed: '+secret+'\n'), /never-copy-this/);
+});
+
 test('Missing lists, empty lists and unexpected list types produce different explanations', () => {
   const shape = items => describeReply({continuationContents:{gridContinuation:{items}}});
   assert.match(shape(undefined), /gridContinuation \(items missing/);

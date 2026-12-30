@@ -309,6 +309,26 @@ async function run() {
     window.confirm = confirmDiscard;
     await until(() => idle() && button("Add missing songs"), "discarding the unfinished operation");
   };
+  get("#import-artists").value = "Slow search";
+  button("Add missing songs").click();
+  await post("search-started");
+  get("#latest-report").click();
+  const pendingSearch = get("#report-text").value;
+  check(pendingSearch.includes("Result: In progress") && pendingSearch.includes("Waiting for: search") &&
+    !pendingSearch.includes("Slow search"), "The first unanswered request needs a private live report");
+  get("#close-report").click();
+  button("Cancel").click();
+  await until(() => idle() && button("Resume Add Songs"), "canceling an unanswered request");
+  await post("end-search");
+  await discard();
+  get("#import-artists").value = "No matches";
+  button("Add missing songs").click();
+  await until(() => message().startsWith("Saving the completed scan"), "the last local transaction");
+  button("Cancel").click();
+  await until(() => idle() && button("Add missing songs"), "finishing a transaction after Cancel");
+  check(message().includes("stopped") && get("#imports").innerText.includes("Last completed artist scan"),
+    "Lost a committed scan");
+  check((await inspectReport()).includes("Last local operation: imports.finish"), "Lost the last local operation");
   get("#import-artists").value = "Private name";
   button("Add missing songs").click();
   await until(() => message().startsWith("Saving the lookup result"), "the helper saving a search failure");
@@ -320,7 +340,8 @@ async function run() {
   await until(() => idle() && button("Resume Add Songs"), "the final search failure");
   check(message().includes("Resume Add Songs") && !message().includes("Looking up"), "Stale search status");
   const search = await inspectReport();
-  check(search.includes("Failed attempts: 3") && search.includes("Artist and release attempts: 3") &&
+  check(search.includes("Result: Stopped with warnings") && search.includes("Failed attempts: 3") &&
+    search.includes("Artist and release attempts: 3") &&
     search.includes("message instead of a list of artists") && !search.includes("Private"), "Incomplete search report");
   await discard();
   get("#import-artists").value = "UC" + "Q".repeat(22);
@@ -415,6 +436,12 @@ class Dashboard(Music):
         if self.path == "/allow-credits":
             self.server.allow_credits = True
             return self.send(b"done", "text/plain")
+        if self.path == "/search-started":
+            assert self.server.search_started.wait(30)
+            return self.send(b"done", "text/plain")
+        if self.path == "/end-search":
+            self.server.end_search.set()
+            return self.send(b"done", "text/plain")
         if self.path in ("/refuse-report", "/stall", "/stale"):
             (self.server.helper / self.path[1:]).touch()
             return self.send(b"done", "text/plain")
@@ -422,7 +449,14 @@ class Dashboard(Music):
         name = request.get("browseId") or request["query"]
         self.server.calls.append(name)
         print("Music request", name, flush=True)
-        if name == "Private name":
+        if name == "Slow search":
+            self.server.search_started.set()
+            assert self.server.end_search.wait(20), "Cancel did not release a pending read"
+            self.close_connection = True
+            return
+        if name == "No matches":
+            data = {"contents": {"messageRenderer": {"text": {"simpleText": "No results found."}}}}
+        elif name == "Private name":
             data = {"contents": {"messageRenderer": {"text": {"simpleText": "Private text"}}}}
         elif name == LIBRARY:
             cards = [{"gridPlaylistRenderer": {"title": {"simpleText": TITLE}, "playlistId": identifier}}
@@ -482,6 +516,7 @@ def main():
         site = f"http://127.0.0.1:{server.server_port}"
         server.calls, server.result = [], None
         server.finish_profile = threading.Event()
+        server.search_started, server.end_search = threading.Event(), threading.Event()
         server.resume, server.allow_credits = threading.Event(), False
         subprocess.run([sys.executable, str(ROOT / "native/install.py")], env=dict(os.environ, HOME=work), check=True)
         # Only the disposable helper simulates a failed status read, full disk and lost connection.
@@ -493,7 +528,7 @@ def main():
         host.write_text(source.replace(line, '''                    if (HERE / "stall").exists():
                         import time
                         time.sleep(20)
-                    if request["op"] == "imports.stage" and request["data"].get("error"):
+                    if request["op"] == "imports.finish" or (request["op"] == "imports.stage" and request["data"].get("error")):
                         import time
                         time.sleep(0.9)
                     if request["op"] == "collection.status" and (HERE / "stale").exists():
@@ -510,7 +545,8 @@ def main():
             assert server.calls[:4] == [LIBRARY, "VLPLone", "VLPLtwo", "VLPLtwo"], server.calls
             assert server.calls[4:8] == [LIBRARY, "VLPLthree", "VLPLone", "VLPLone"], server.calls
             assert sorted(server.calls[8:10]) == ["MPRE_compilation", "MPRE_credits"], server.calls
-            assert server.calls[10:] == [ARTIST, LAST] + ["Private name"] * 3 + ["UC" + "Q" * 22], server.calls
+            expected = [ARTIST, LAST, "Slow search", "No matches"] + ["Private name"] * 3 + ["UC" + "Q" * 22]
+            assert server.calls[10:] == expected, server.calls
             assert len(list((home / "MMRPGS").glob("*/MMRPGS.sqlite"))) == 1
         finally:
             server.shutdown()

@@ -126,6 +126,7 @@ function errorDetails(reason) {
     if (messages.has(helper.explanation)) details.push(helper.explanation);
   }
   if (messages.has(reason.message) && !details.includes(reason.message)) details.push(reason.message);
+  if (localCalls.has(reason.nativeOperation)) details.push('Local request that failed: ' + reason.nativeOperation);
   if (typeof reason.message === 'string') {
     if (/^Close the dashboard and run python3\.11 native\/install\.py in the extracted MMRPGS-[0-9.]+ folder\. Then open MMRPGS again\.$/.test(reason.message))
       details.push('The extension and helper versions did not match.');
@@ -160,7 +161,7 @@ const replyTypes = /^(?:missing|null|array of \d{1,10}|object|boolean|number|str
 const replyFields = new Set(['contents','queueDatas','header','alerts','error','playlistEditResults','actions',
   'playabilityStatus','playlistId','continuationContents','onResponseReceivedActions',
   'onResponseReceivedEndpoints','onResponseReceivedCommands','items','continuations','continuationItems','targetId']);
-const replyPhrases = new Set(['Not sent','Failed','Unreadable JSON','Empty object','No recognized result fields',
+const replyPhrases = new Set(['Not sent','Failed','Canceled','Unreadable JSON','Empty object','No recognized result fields',
   'continuationContents without a recognized list','more fields omitted','status STATUS_SUCCEEDED',
   'status STATUS_FAILED','status STATUS_ERROR','status unrecognized']);
 function knownRequest(line) {
@@ -236,6 +237,7 @@ function knownLine(line) {
   const key = line.slice(0,split), value = line.slice(split+2);
   if (counterNames.has(key) || reportCounts.has(key)) return /^\d{1,16}$/.test(value) && count(Number(value));
   if (key === 'Last local operation') return localCalls.has(value) || ['albums.pending','albums.save'].includes(value);
+  if (key === 'Local request that failed') return localCalls.has(value);
   if (key === 'Waiting for') {
     const match = /^(.+) for (\d{1,12}) seconds$/.exec(value);
     return match && (localCalls.has(match[1]) || routes.has(match[1]));
@@ -329,7 +331,8 @@ export function createReport(tool, operation, environment) {
     music(endpoint, body, options, retry, elapsed, reply, error) {
       const metadata = (reply || error)?.metadata;
       const status = http(metadata?.status) || http(error?.httpStatus);
-      const result = error ? (error.unsent ? 'Not sent' : metadata?.invalidJson ? 'Unreadable JSON' : 'Failed') :
+      const canceled = error?.canceled && !error.uncertain;
+      const result = error ? (error.unsent ? 'Not sent' : canceled ? 'Canceled' : metadata?.invalidJson ? 'Unreadable JSON' : 'Failed') :
         describeReply(reply?.result);
       const operation = musicOperation(endpoint,body,options);
       stage = musicStage(operation, stage);
@@ -339,7 +342,7 @@ export function createReport(tool, operation, environment) {
       ].filter(Boolean).join(' · ');
       recent.push(note);
       if (recent.length > 6) recent.shift();
-      const failed = Boolean(error || failedRead(reply?.result) || (options?.write && editProblem(reply?.result)));
+      const failed = !canceled && Boolean(error || failedRead(reply?.result) || (options?.write && editProblem(reply?.result)));
       if (reply?.result && typeof reply.result === 'object') replies.set(reply.result, {note, stage, failed});
       if (failed) {
         failures++;

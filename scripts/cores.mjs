@@ -124,13 +124,9 @@ export async function buildCores() {
       // A menu or another tab can have its own shelf, messages and pagination.
       code = once(code, "    for (const r of find(root, 'musicCardShelfRenderer')) consume({ musicCardShelfRenderer: r });\n" +
         "    for (const shelf of find(root, 'musicShelfRenderer'))", [
-        "    const sections = root?.sectionListRenderer?.contents ?? [root];",
-        "    if (!Array.isArray(sections) || !sections.some(item => item?.musicCardShelfRenderer ||",
-        "        item?.musicShelfRenderer || (item?.messageRenderer &&",
-        "        /^no (?:results|matches)(?: found)?[.!]?$/i.test(textOf(item.messageRenderer.text).trim()))))",
-        "      fail('YouTube Music omitted the artist search results.');",
+        "    const sections = deps.searchSections(root);",
         "    for (const item of sections) if (item?.musicCardShelfRenderer) consume(item);",
-        "    for (const {musicShelfRenderer:shelf} of sections) if (shelf)"
+        "    for (const shelf of sections.map(item => item?.musicShelfRenderer).filter(Boolean))"
       ].join('\n'));
       code = once(code, "    for (const scope of scopes)\n      await walk(scope, body,",
         "    if (!scopes.length) fail('YouTube Music omitted the list of releases.');\n" +

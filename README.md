@@ -193,7 +193,7 @@ MMRPGS keeps a separate catalog for each YouTube Music account. To use another a
 
 ### Update an existing installation
 
-Close any open MMRPGS dashboards. If you’re upgrading from 3.0.0 or 3.0.1, make sure you have room on disk for an extra copy of your catalog. The helper makes a backup before converting the old database. Versions 3.0.2 through 5.3.0 already use the current format.
+Close any open MMRPGS dashboards. If you’re upgrading from 3.0.0 or 3.0.1, make sure you have room on disk for an extra copy of your catalog. The helper makes a backup before converting the old database. Versions 3.0.2 through 5.3.1 already use the current format.
 
 1. [Extract the new version](#download-and-extract-mmrpgs) into its own folder.
 2. In that folder, [install the new helper](#install-the-python-helper) using the command without `--directory`. Choosing a different folder would tell the helper to look elsewhere for your catalog. It wouldn’t move your existing catalog there.
@@ -680,7 +680,9 @@ When MMRPGS replaces a disliked song, the helper counts the credits on every son
 
 ### How long MMRPGS waits
 
-The [YouTube Music tab](extension/music.js) allows five seconds for a rating request and 45 seconds for other requests. What happens after a failure depends on what MMRPGS was trying to find out.
+The [YouTube Music tab](extension/music.js) allows five seconds for a rating request and 45 seconds for other requests. If the tab itself stops responding, the dashboard stops waiting after seven seconds for a rating and 50 seconds for other replies. What happens after a failure depends on what MMRPGS was trying to find out.
+
+**Cancel** interrupts a read immediately. MMRPGS gives a pending change on YouTube Music up to three seconds to return a confirmation. It keeps an unconfirmed change on disk for you to check. If the local helper goes silent for four seconds after you click **Cancel**, MMRPGS closes the connection and offers **Reconnect**. Without cancellation, the dashboard allows two minutes of silence, or 30 minutes when the helper checks the collection, makes a backup or restores one.
 
 | What MMRPGS was doing | When it tries again and why |
 | --- | --- |
@@ -762,6 +764,8 @@ Version 5.3.1 corrected the guide link in `START-HERE.txt` and provided the matc
 
 #### What happens when Firefox closes at the wrong moment
 
+The [dashboard test](tests/firefox_dashboard.py) also checks what happens when you click **Cancel** while YouTube Music is silent, during a retry delay and while the helper is saving a completed scan. Another test leaves the helper silent after **Cancel**. The dashboard must offer **Reconnect** and keep the artist list available for download. During three unsuccessful lookups, the live report must show the pending save, then record all three failures without including the artist’s name or the website’s message.
+
 The [two-session test](tests/firefox_smoke.py) gives MMRPGS an incomplete library list after 424 playlist identifiers. It checks that the diagnostic text on screen agrees with what the copy and download buttons produce. It also creates two backups, checks that canceling a deletion leaves both copies intact and verifies that confirming the deletion removes only the selected copy.
 
 Next, the simulated website refuses an addition to a newly created playlist. The test checks that Add Songs tried to add music before looking up the second artist and that the counters and copied log reflect what happened. After Firefox restarts, the test opens the saved report and resumes the addition without another scan.
@@ -783,7 +787,7 @@ For the 5.3.0 download, the first 671 requests took 225.3 seconds on the FreeBSD
 - [Random Songs](tests/random.test.mjs) filled 2,000 places from 667 solo artists with four songs each, with no more than three songs per artist. With 666 artists it stopped at 1,998 without creating a playlist. With 1,000 artists and a limit of 0.10%, nobody appeared more than twice. Another test changed the rating of song 51, lost the reply to a change and reopened the database. A guest appearance later in the playlist ruled out an otherwise suitable replacement.
 - [Add Songs](tests/imports.test.mjs) looked up 340 simulated artists. Of their catalogs, 292 lacked a release link and four more releases were unreadable. Every artist still had one usable release. MMRPGS began adding music before the second lookup and added all 340 usable songs exactly once. The [helper tests](tests/test_imports.py) also cover resuming a request from version 3.0.3.
 - [List Artists](tests/artists.test.mjs) kept the list available when a profile was inaccessible. [Delete Duplicates](tests/duplicates.test.mjs) kept the second copy of a song in one playlist, lost the reply to a removal and checked the result without sending another deletion. [Like Songs](tests/likes.test.mjs) preserved the playlist order and the remaining wait across a restart. Starting over left unconfirmed Likes on hold.
-- The [Collection tests](tests/extension.test.mjs) changed the account, selected playlists or backup between confirmation and the start of the operation. The [upgrade tests](tests/test_database.py) installed earlier helpers in disposable home folders. Upgrades from 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0 and 5.3.0 preserved the custom collection folder, backup and unfinished work. The helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
+- The [Collection tests](tests/extension.test.mjs) changed the account, selected playlists or backup between confirmation and the start of the operation. The [upgrade tests](tests/test_database.py) installed earlier helpers in disposable home folders. Upgrades from 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0, 5.3.0 and 5.3.1 preserved the custom collection folder, backup and unfinished work. The helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
 
 In a separate trial with the 5.2.0 download, the simulated website returned 35 clear ratings for the first 50 songs and left 15 unclear. It accepted all 50 but omitted the playlist contents on the first read. MMRPGS waited two seconds, checked again and confirmed all 50. It added the other 39 groups and verified 2,000 songs in order, all in one playlist.
 

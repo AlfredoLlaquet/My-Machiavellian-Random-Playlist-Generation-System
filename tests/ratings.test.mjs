@@ -1,10 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { queueRatings } from '../extension/ratings.js';
+import { playback, queueRatings } from '../extension/ratings.js';
 
 const id = 'video000001', other = 'video000002';
 const entry = (fields = {}) => ({ content: { playlistPanelVideoRenderer: { videoId: id, ...fields } } });
 const action = (status, videoId) => ({ likeEndpoint: { target: { videoId }, status } });
+
+test('An unsuccessful playback lookup overrides an apparently playable song', async () => {
+  const warnings = [];
+  const ui = {post:async () => ({status:'STATUS_FAILED', playabilityStatus:{status:'OK'}}),
+    warn:(_message, _counts, cause) => warnings.push(cause.message)};
+  assert.equal(await playback(ui, id), null);
+  assert.deepEqual(warnings, ['YouTube Music reported a problem checking playback.']);
+});
 
 test('an offer to remove a rating identifies the current choice, but an offer to dislike does not', () => {
   function read(first, second, isToggled, videoId = id) {

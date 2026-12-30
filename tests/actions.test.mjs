@@ -47,6 +47,19 @@ test('a playlist ID alongside a creation failure cannot authorize more additions
   assert.deepEqual(calls, ['music/get_queue', 'playlist/create']);
 });
 
+test('List Artists never subscribes using a failed profile that happens to contain a channel', async t => {
+  const ui = await setup(t, [song(1)]);
+  const calls = [];
+  ui.post = endpoint => {
+    calls.push(endpoint);
+    return {status:'STATUS_FAILED', header:{subscribeButtonRenderer:{channelId:channel,subscribed:false}}};
+  };
+  const result = await subscribeArtists(ui, (await listArtists(ui, 1)).artists);
+  assert.equal(result.errors.length, 1);
+  assert.deepEqual(calls, ['browse']);
+  assert.deepEqual(await ui.db('actions.pendingSubscriptions'), []);
+});
+
 test('a negative subscription update overrides a conflicting success label', async t => {
   const ui = await setup(t, [song(1)]);
   ui.post = endpoint => endpoint === 'browse' ?

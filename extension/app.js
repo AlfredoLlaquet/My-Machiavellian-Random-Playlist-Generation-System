@@ -87,7 +87,9 @@ async function saveReport(text, finished = true) {
   if (finished) actions.hidden = false;
   try {
     if (!database || disconnected) throw new Error();
-    await database('diagnostics.save', {text});
+    const saved = current?.log.database('diagnostics.save', true, true);
+    try { await database('diagnostics.save', {text}); }
+    finally { saved?.(); }
   } catch {
     if (text === lastReport && finished) storageNotice.hidden = false;
   }
@@ -303,14 +305,17 @@ async function run(title, action) {
         await saveReport(log.render('Failed', stale));
         if (!disconnected) show(result + ' ' + stale.message + ' Choose Reload saved progress to update the controls.', 'circle-x');
       } else {
-        if (log.warnings || failure)
-          await saveReport(log.render(failure ? log.warnings ? 'Stopped with warnings' : 'Stopped' : 'Finished with warnings', failure));
+        if (log.warnings || failure) {
+          const outcome = !log.warnings ? 'Stopped' :
+            failure || job.unfinished ? 'Stopped with warnings' : 'Finished with warnings';
+          await saveReport(log.render(outcome, failure));
+        }
         if (!disconnected && job.canceled && !failure) {
           failure = Object.assign(new Error('Stopped.'), {canceled:true});
           result = stopped();
           await saveReport(log.render('Stopped with warnings', failure));
         }
-        if (!disconnected) show(result, failure ? 'circle-stop' : 'circle-check');
+        if (!disconnected) show(result, failure || job.unfinished ? 'circle-stop' : 'circle-check');
       }
     }
   } finally {
@@ -325,7 +330,7 @@ async function run(title, action) {
         ' Choose ' + recovery.textContent + ' to continue.' : '';
       show((failure.message || String(failure)) + job.monitor.summary() + advice, 'circle-x');
     }
-    job.monitor?.finish(problem, byId('message').textContent);
+    job.monitor?.finish(problem || job.unfinished, byId('message').textContent);
     current = null;
     byId('reload-controls').disabled = sections.inert = false;
     byId('process').hidden = true;
@@ -436,6 +441,7 @@ async function start() {
   };
   const ui = {
     ...music, db, el, report, activity, error, run, checkpoint, delay, warn,
+    unfinished() { current.unfinished = true; },
     rejectedRead:(reply, error) => current?.log.rejected(reply, error),
     watch(monitor) {
       current.monitor = monitor;

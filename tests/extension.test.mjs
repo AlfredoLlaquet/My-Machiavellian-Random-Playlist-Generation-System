@@ -507,6 +507,7 @@ test('A damaged shelf, repeated page or mismatched response cannot erase a compl
   repeated.contents.musicPlaylistShelfRenderer.targetId = 'tracks';
   const wrongTarget = {continuationContents:{musicPlaylistShelfContinuation:{targetId:'unrelated',contents:[]}}};
   for (const [first,next] of [[missing],[wrongHeader],[wrongShelf],[errorPage],[repeated,repeatedNext],
+    [{...source('PL1'),status:'STATUS_ERROR'}],[repeated,{...repeatedNext,status:'STATUS_FAILED'}],
     [repeated,wrongNext],[repeatedEntry],[alert],[damagedRow],[mixed],[anotherPlaylist],[repeated,wrongTarget]]) {
     ui.post = async (_,body,options) => options?.continuation ? next : first;
     await refreshCollection(ui,'selected',['PL1']);
