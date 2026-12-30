@@ -752,6 +752,24 @@ test('The next page can reveal another namesake even after a notice and a good f
   assert.match(text, /Distinct matching profiles so far: 2/);
 });
 
+test('Resuming an exhausted name lookup gives the next usable reply a chance without reentering the name', async t => {
+  const ui = await fixture(t);
+  const old = observeSearch(ui, () => ({contents:notice('Private message')}));
+  assert.equal(await addMissingSongs(ui, 'Private artist'), null);
+  assert.equal(old.requests.length, 3);
+  const {scan} = await ui.db('imports.status');
+  await ui.restart();
+  const resumed = observeSearch(ui, attempt => attempt === 1 ? {contents:notice('Private message')} :
+    results({messageRenderer:{}}, card('Private artist', first)));
+  const saved = await addMissingSongs(ui);
+  assert.equal(saved?.id, scan.id);
+  assert.equal(saved.added, 1);
+  assert.equal(saved.recovered, 1);
+  assert.deepEqual(resumed.requests.map(body => body.query), ['Private artist','Private artist']);
+  assert.deepEqual(resumed.writes, [video(1)]);
+  assert.match(resumed.report(), /#2 · search · attempt 2 · HTTP 200/);
+});
+
 test('Three unsuccessful searches preserve the previous queue, end the lookup and explain all attempts', async t => {
   const ui = await fixture(t);
   ui.post = async (endpoint, body) => body.browseId === first ? profile(first, 'Duo', ['MPRE_one']) :

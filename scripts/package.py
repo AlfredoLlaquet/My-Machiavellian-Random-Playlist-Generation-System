@@ -106,7 +106,8 @@ Both searches use the country setting in your YouTube Music tab.
 
 If a missing page could hide another artist with the same name, Add
 Songs retries the search. If the only lookup fails, Add Songs keeps your
-previous scan. Choose Resume Add Songs to try the same name again.
+previous scan. Resume Add Songs gives the saved name up to three more
+attempts, even if an earlier version stopped looking it up.
 
 Add Songs keeps usable entries when a link or track is missing. The progress
 panel shows how many songs Music has confirmed. Copy entire log includes

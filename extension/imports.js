@@ -212,7 +212,11 @@ export async function scanArtists(ui, request, replace, writer) {
   const priorAttempts = new Map();
   if (writer && scan.unfinished) {
     for (const issue of await localPages(ui, 'issues', job)) {
-      if (!issue.skipped) priorAttempts.set(issue.stage + ':' + issue.item, Math.min(2, issue.failures || 0));
+      if (issue.skipped) continue;
+      // Resume starts a fresh search after automatic retries stopped. A
+      // pause during a scheduled wait still uses the saved retry count.
+      const exhausted = issue.stage === 'input' && issue.due === 0 && issue.failures >= 3;
+      priorAttempts.set(issue.stage + ':' + issue.item, exhausted ? 0 : Math.min(2, issue.failures || 0));
     }
   }
   const select = artistSelection(core);

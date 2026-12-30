@@ -382,7 +382,7 @@ If Firefox closed while MMRPGS was adding songs, reopen the dashboard from the s
 
 Under **Unfinished Add Songs operation**, you can see how far MMRPGS got. Click **Resume Add Songs** to continue. Songs may already be in your playlists even though MMRPGS hasn’t finished reading all the releases.
 
-If you entered just one name and the search failed, Add Songs stops after at most three attempts and keeps the previous scan. **Resume Add Songs** tries the lookup again. You don’t need to reenter the name. Use **Discard unfinished operation** only when you want to abandon that request.
+If you entered just one name and the search failed, Add Songs stops after at most three attempts and keeps the previous scan. **Resume Add Songs** gives the saved name another three attempts if needed. You don’t need to reenter the name. Use **Discard unfinished operation** only when you want to abandon that request.
 
 If you see **Last completed artist scan**, MMRPGS has finished looking up the music. Open **Songs found in this scan** to see what it found. If there are songs left to add, click **Resume additions**. The link beside **Last destination** takes you to the last playlist MMRPGS used.
 
