@@ -768,6 +768,8 @@ The Firefox tests run a real browser and the Python helper against a simulated Y
 
 | Version and system | Results |
 | --- | --- |
+| 5.4.1 on Debian 13 | Node.js 20 and 24 each passed 257 JavaScript tests and built identical ZIPs. All 66 Python tests passed, including upgrades from eleven earlier releases and the large collection test. Firefox 153.5.1 ESR passed all three simulations from source and from the extracted ZIP. Firefox 162.0.2 resumed two failed 5.4.0 artist searches with the new extension and helper. |
+| 5.4.1 on FreeBSD 14.5 and 15.2 | Each desktop passed 257 JavaScript tests on both Node.js versions and 65 regular Python tests. Firefox 162.0.3 passed all three simulations from source and from the extracted ZIP on both systems. All six builds on Debian and FreeBSD produced identical ZIPs. |
 | 5.4.0 on Debian 13 | Node.js 20 and 24 each passed 251 JavaScript tests. All 66 Python tests passed, including upgrades from ten earlier releases and a test with 1,534,500 songs. Firefox 153.5.1 ESR passed all three simulations from source and from the extracted ZIP. |
 | 5.4.0 on FreeBSD 14.5 and 15.2 | Each system passed the same 251 JavaScript tests on both Node.js versions and all 65 regular Python tests. Firefox 162.0.3 passed all three simulations from source and from the extracted ZIP on both systems. All six builds on Debian and FreeBSD produced identical ZIPs. |
 | 5.3.2 on Debian 13 | Node.js 20 and 24 each passed 244 JavaScript tests and produced the same ZIP. All 66 Python tests passed, including the upgrade from 5.3.1 and the large collection test. All three simulations passed in Firefox 153.5.1 ESR from source and from the extracted ZIP. FreeBSD testing remains outstanding for this version. |
@@ -776,6 +778,8 @@ The Firefox tests run a real browser and the Python helper against a simulated Y
 | 5.3.0 on FreeBSD 15.2 | All 65 regular Python tests passed, including the upgrade from 5.2.0. The extracted ZIP passed the dashboard test in Firefox 162.0.2. |
 
 Version 5.3.1 corrected the guide link in `START-HERE.txt` and provided the matching source archive. The 37 files in the download differed from 5.3.0 only in version numbers. For 5.3.0, Node.js 20.20.2 and 24.24.0 on the FreeBSD 14.5 QEMU desktop produced the same ZIP as the Linux build. The seven standalone installers remained unchanged. The [verification history](BETTER_AGENTS.md#change-history-and-decisions) records the environments, checksums and earlier results.
+
+For the 5.4.1 upgrade test, a local test site replayed public search and catalog replies obtained with Spain selected. The test added a blank notice to one list and a message about unavailable content to the other. It also tried returning a message alone before the list appeared. Version 5.4.0 stopped after three attempts without reading either artist. After the upgrade, **Resume Add Songs** recovered both saved requests. The two test collections received 25 and 91 distinct songs. Repeating each request added zero duplicates. When both filtered searches returned only messages, the general search led to the same songs. The test simulated every playlist change.
 
 #### What happens when Firefox closes at the wrong moment
 
@@ -813,15 +817,15 @@ The tests also exposed a peculiarity of the UFS file system on FreeBSD. In trial
 
 The [large database test](tests/test_database.py) creates 341 playlists of synthetic songs and stops after saving the first 340. It reopens the database, resumes the last playlist and processes 153,450 album credits. The point of stopping so close to the end is to find out whether the helper can pick up where it left off without going through a million and a half songs again.
 
-The three versions below passed the large database test on Debian 13. The completed database occupied 821,366,784 bytes in each case.
+The versions below passed the large database test on Debian 13. The completed database occupied 821,366,784 bytes in each case.
 
-| Operation | 5.3.2 with Python 3.12.16 | 5.3.0 with Python 3.12.16 | 5.2.0 on a QEMU desktop with Python 3.13.5 and SQLite 3.46.1 |
-| --- | ---: | ---: | ---: |
-| Save the playlists | 53.98 seconds | 47.85 seconds | 1,002.92 seconds |
-| Save the album credits | 193.36 seconds | 42.72 seconds | 2,038.66 seconds |
-| Reopen the catalog and resume the last playlist | 0.013 seconds | 0.003 seconds | 0.093 seconds |
+| Operation | 5.4.1 with Python 3.12.16 | 5.3.2 with Python 3.12.16 | 5.3.0 with Python 3.12.16 | 5.2.0 on a QEMU desktop with Python 3.13.5 and SQLite 3.46.1 |
+| --- | ---: | ---: | ---: | ---: |
+| Save the playlists | 75.05 seconds | 53.98 seconds | 47.85 seconds | 1,002.92 seconds |
+| Save the album credits | 382.86 seconds | 193.36 seconds | 42.72 seconds | 2,038.66 seconds |
+| Reopen the catalog and resume the last playlist | 0.025 seconds | 0.013 seconds | 0.003 seconds | 0.093 seconds |
 
-The two environments differed. You can’t attribute the difference in times to the change in MMRPGS version alone.
+The machines and their workloads differed. During the 5.4.1 test, the computer was also running an emulated FreeBSD desktop. These times describe individual runs and don’t isolate the effect of a version change.
 
 In the 5.2.0 trial, the helper returned 45,530 bytes when it resumed, without scanning all the songs. Two successive draws of 2,000 songs at 0.20% per artist took 3.501 and 0.562 seconds. A draw of 5,000 songs at 1% took 1.266 seconds. Listing 10,000 artists took 2.306 seconds. These timings cover work on the local database. Firefox, rating checks and creating the actual playlist on YouTube Music would take additional time.
 
