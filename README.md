@@ -762,6 +762,8 @@ The Firefox tests run a real browser and the Python helper against a simulated Y
 
 | Version and system | Results |
 | --- | --- |
+| 5.4.0 on Debian 13 | Node.js 20 and 24 each passed 251 JavaScript tests. All 66 Python tests passed, including upgrades from ten earlier releases and a test with 1,534,500 songs. Firefox 153.5.1 ESR passed all three simulations from source and from the extracted ZIP. |
+| 5.4.0 on FreeBSD 14.5 and 15.2 | Each system passed the same 251 JavaScript tests on both Node.js versions and all 65 regular Python tests. Firefox 162.0.3 passed all three simulations from source and from the extracted ZIP on both systems. All six builds on Debian and FreeBSD produced identical ZIPs. |
 | 5.3.2 on Debian 13 | Node.js 20 and 24 each passed 244 JavaScript tests and produced the same ZIP. All 66 Python tests passed, including the upgrade from 5.3.1 and the large collection test. All three simulations passed in Firefox 153.5.1 ESR from source and from the extracted ZIP. FreeBSD testing remains outstanding for this version. |
 | 5.3.1 on Debian 13 | All 232 JavaScript tests and 65 regular Python tests passed, including the upgrade from 5.3.0. The extracted ZIP passed all three Firefox simulations. |
 | 5.3.0 on FreeBSD 14.5 and Debian 13 | Both systems passed the same 232 JavaScript and 65 regular Python tests. All three simulations passed from source and from the extracted ZIP in Firefox 162.0.2 on FreeBSD and Firefox 153.5.1 ESR on Debian. |
