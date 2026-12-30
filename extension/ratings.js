@@ -82,15 +82,14 @@ async function readRatings(ui, ids, run, summary) {
     } catch (error) {
       if (mustStop(error)) throw error;
       run.unavailable = true;
-      ui.warn?.('YouTube Music did not return ratings. Random Songs will finish this run using the saved choices.', {}, error);
     }
     await ui.checkpoint();
     if (ratings.length) await ui.db('actions.sampleRatings', { ratings });
   }
   summary.read += ratings.length;
   summary.unknown += ids.length - ratings.length;
-  ui.progress?.({ 'Ratings read': summary.read, 'Songs without a clear rating': summary.unknown });
-  ui.record?.('Read ' + ratings.length + ' ratings. Kept the saved ratings for ' + (ids.length - ratings.length) + ' songs.');
+  ui.progress?.({ 'Ratings read': summary.read, 'Ratings not read': summary.unknown });
+  if (ratings.length) ui.record?.('Read ' + ratings.length + (ratings.length === 1 ? ' rating.' : ' ratings.'));
   const known = new Map(ratings.map(row => [row.id, row.rating]));
   return ids.filter(id => known.has(id) ? known.get(id) === 'dislike' : run.savedDislikes.has(id));
 }
@@ -139,7 +138,7 @@ export async function prepareBatch(ui, job, start, run) {
       for (const id of choices.ids) {
         if (job.checkPlayback) {
           await ui.checkpoint();
-          ui.report('Checking playback for replacement ' + id + '…');
+          ui.report('Checking whether a replacement song will play…');
           const available = await playback(ui, id);
           if (!available) {
             run.excluded.add(id);

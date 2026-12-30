@@ -5,7 +5,7 @@ import {editProblem, failedRead} from './connection.js';
 
 const routes = new Set(['browse', 'search', 'player', 'music/get_queue', 'playlist/create', 'browse/edit_playlist',
   'like/like', 'subscription/subscribe']);
-const sources = /\b(?:app|music|actions|ratings|albums|imports|collection|connection|diagnostics|cores)\.js:\d{1,6}(?::\d{1,5})?\b/g;
+const sources = /\b(?:app|music|actions|playlist-check|ratings|albums|imports|collection|connection|diagnostics|cores)\.js:\d{1,6}(?::\d{1,5})?\b/g;
 const errorTypes = new Set(['Error','TypeError','RangeError','SyntaxError','ReferenceError','AbortError',
   'NetworkError','NotAllowedError','TimeoutError','SecurityError','InvalidStateError','DataError']);
 const helperErrors = new Set(['ValueError','TypeError','OperationalError','DatabaseError','IntegrityError',
@@ -223,7 +223,7 @@ const stages = {
   helper:'Checking the local helper', collection:'Using the saved collection', refresh:'Refreshing playlists',
   imports:'Reading artists or updating the collection', albums:'Reading album credits',
   actions:'Using saved songs', diagnostics:'Reading the saved report', dashboard:'Opening the dashboard',
-  starting:'Starting the operation',
+  starting:'Starting the operation', verification:'Comparing the playlist with the saved selection',
   library:'Finding playlists', playlist:'Reading a playlist', artist:'Reading an artist or release',
   'music/get_queue':'Checking song ratings', player:'Checking playback', 'playlist/create':'Creating a playlist', 'browse/edit_playlist':'Updating a playlist',
   'like/like':'Sending a Like', 'subscription/subscribe':'Subscribing to an artist'
@@ -302,6 +302,8 @@ export function createReport(tool, operation, environment) {
     get firstWarning() {return warnings.keys().next().value || '';},
     progress(facts) {
       addCounts(totals, facts);
+      if (count(facts?.['Songs expected in the playlist']) || count(facts?.['Playlist entries reported by Music']))
+        stage = stages.verification;
       rememberDelays(facts);
       if (warningMessages.has(facts?.earlierArtistRead) && warningMessages.has(facts.earlierArtistError))
         earlierArtistRead = [facts.earlierArtistRead, facts.earlierArtistError];

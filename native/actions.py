@@ -249,7 +249,7 @@ def selection_credits(db, ids, saved, groups):
                 WHERE s.id IN ({','.join('?' * len(batch))})""", batch):
             credits[video] = json.loads(value)
     if len(credits) != len(ids) or not all(credits.values()):
-        raise ValueError("The selection has a repeated song or missing artist credits. No songs were added.")
+        raise ValueError("The selection has a repeated song or missing artist credits. MMRPGS stopped before adding more songs.")
     return {video: sorted({groups.root(artist) for artist in artists}) for video, artists in credits.items()}
 
 
@@ -266,7 +266,7 @@ def verify_selection(db, job):
     totals = artist_counts(credits)
     highest = max(totals.values(), default=0)
     if highest > summary["limit"]:
-        raise ValueError("The revised selection exceeds the saved artist limit. No songs were added.")
+        raise ValueError("The revised selection exceeds the saved artist limit. MMRPGS stopped before adding more songs.")
     summary["highest"] = highest
     job["credits"] = credits
     job["aliases"] = remember_aliases(db, groups, totals, previous)
@@ -370,7 +370,7 @@ def sample_job(db, overview=False, *, internal=False):
             or not all(type(job.get(k)) is int for k in ("sent", "confirmed", "sequence"))
             or job["sequence"] < 0 or "destination" not in job
             or not 0 <= job["confirmed"] <= job["sent"] <= min(len(ids), job["confirmed"] + 50)):
-        raise ValueError("The saved listening playlist is incomplete. No songs were added.")
+        raise ValueError("The saved listening playlist is incomplete. MMRPGS stopped before adding more songs.")
     if job["destination"] is None:
         if job["confirmed"] or not job["sent"]:
             raise ValueError("The saved creation request is incomplete. Check your playlists in YouTube Music.")
@@ -387,6 +387,24 @@ def sample_job(db, overview=False, *, internal=False):
         job.pop("credits", None)
         job.pop("aliases", None)
     return job
+
+
+def sample_details(db, data):
+    """Look up only selected songs that Music did not return under their original IDs."""
+    job = sample_job(db)
+    ids = data.get("ids")
+    if (not job or job["key"] != data.get("key") or job["sequence"] != data.get("sequence")
+            or not isinstance(ids, list) or not 1 <= len(ids) <= job["sent"]
+            or not all(map(valid_video, ids)) or len(set(ids)) != len(ids)
+            or not set(ids).issubset(job["ids"][:job["sent"]])):
+        raise ValueError("The saved selection changed during the playlist check.")
+    rows = []
+    for start in range(0, len(ids), 400):
+        batch = ids[start:start + 400]
+        for video, title, duration, artists in db.db.execute(
+                f"SELECT id,title,duration,artists FROM songs WHERE id IN ({','.join('?' * len(batch))})", batch):
+            rows.append(dict(id=video, title=title, duration=duration, artists=json.loads(artists)))
+    return rows
 
 
 def restore_samples(db, current):
@@ -408,7 +426,7 @@ def start_sample(db, data):
     from database import TITLE, NUMERALS
 
     if db.get("actions.sample"):
-        raise ValueError("Finish or discard the saved listening playlist first.")
+        raise ValueError("Finish the playlist or discard the saved selection first.")
     title = data["title"].strip()
     if not 1 <= len(title) <= 150:
         raise ValueError("Use a playlist title between 1 and 150 characters.")
@@ -454,16 +472,29 @@ def reserve_sample_batch(db, job, data):
     batch = data["batch"]
     if (not isinstance(batch, list) or len(batch) > min(50, replaced) or not all(map(valid_video, batch))
             or (not batch and (not start or replaced != remaining))):
-        raise ValueError("The next group of songs is invalid. No songs were added.")
+        raise ValueError("The next group of songs is invalid. MMRPGS stopped before adding more songs.")
     previous = job["ids"][start:start + replaced]
     new = set(batch).difference(previous)
     if any(not db.db.execute("SELECT 1 FROM pool WHERE video=?", (v,)).fetchone() for v in new):
-        raise ValueError("A replacement song is no longer eligible. No songs were added.")
+        raise ValueError("A replacement song is no longer eligible. MMRPGS stopped before adding more songs.")
     job["ids"][start:start + replaced] = batch
     job["sent"] = start + len(batch)
     summary = data.get("summary", {})
     job.setdefault("summary", {}).update({k: summary[k] for k in ("highest", "disliked", "failedChecks", "rejected", "read", "unknown", "replacements")
                                           if type(summary.get(k)) is int and summary[k] >= 0})
+
+
+def verified_selection(job, checked):
+    """Keep earlier confirmations and move only the missing part of the last group back into the queue."""
+    sent = job["ids"][:job["sent"]]
+    if (not isinstance(checked, list) or not 1 <= len(checked) <= len(sent)
+            or not all(map(valid_video, checked)) or len(set(checked)) != len(checked)):
+        raise ValueError("MMRPGS could not verify the songs in the playlist.")
+    found = set(checked)
+    if not found.issubset(sent) or not found.issuperset(sent[:job["confirmed"]]):
+        raise ValueError("The playlist check did not account for all previously confirmed songs.")
+    job["ids"][:len(sent)] = [v for v in sent if v in found] + [v for v in sent if v not in found]
+    return len(checked)
 
 
 def advance_sample(db, data):
@@ -489,19 +520,18 @@ def advance_sample(db, data):
             if data.get("inspect"):
                 return sample_job(db)
             if "checked" in data:
-                prefix = data["checked"]
-                if (not isinstance(prefix, list) or not 1 <= len(prefix) <= job["sent"]
-                        or prefix != job["ids"][:len(prefix)]):
-                    raise ValueError("The listening playlist differs from the saved selection.")
-                job["sent"] = job["confirmed"] = len(prefix)
+                job["sent"] = job["confirmed"] = verified_selection(job, data["checked"])
                 job.setdefault("summary", {})["groups"] = 1
             # A new playlist ID proves creation. Only a read can establish
             # which of the first songs made it into that playlist.
             job["destination"] = data["destination"]
     else:
         if job["destination"] != data.get("destination"):
-            raise ValueError("The playlist destination changed. No songs were added.")
+            raise ValueError("The playlist destination changed. MMRPGS stopped before adding more songs.")
         confirmed = integer(data.get("confirmed"), len(job["ids"]))
+        if "checked" in data and (not data.get("verified") or "batch" in data
+                                  or verified_selection(job, data["checked"]) != confirmed):
+            raise ValueError("The playlist check did not match the saved progress.")
         if not job["confirmed"] <= confirmed <= job["sent"]:
             raise ValueError("The new playlist has an unexpected number of songs. Additions stopped.")
         if data.get("acknowledged") and confirmed != job["sent"]:
@@ -1175,7 +1205,7 @@ def record_like(db, data):
 
 COMMANDS = {
     "draw": draw, "sampleStatus": sample_status, "sampleStart": start_sample, "sampleAdvance": advance_sample,
-    "sampleRatings": sample_ratings, "sampleReplacements": sample_replacements,
+    "sampleRatings": sample_ratings, "sampleReplacements": sample_replacements, "sampleDetails": sample_details,
     "list": artist_list, "artists": artist_page, "subscribed": subscribed,
     "artistStatus": artist_status, "subscriptionStart": start_subscription,
     "subscriptionFinish": finish_subscription, "pendingSubscriptions": pending_subscriptions,

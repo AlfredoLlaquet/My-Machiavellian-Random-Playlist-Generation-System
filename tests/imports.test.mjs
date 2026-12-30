@@ -634,7 +634,7 @@ test('Three unsuccessful searches preserve the previous queue, end the lookup an
   ui.post = async (endpoint, body) => body.browseId === first ? profile(first, 'Duo', ['MPRE_one']) :
     album([track(1, first, 'Duo')], first, 'Duo');
   const previous = await scanArtists(ui, first);
-  const log = createReport('Add Songs','Add missing songs',{app:'5.3.2',firefox:'162',os:'linux'});
+  const log = createReport('Add Songs','Add missing songs',{app:'5.4.0',firefox:'162',os:'linux'});
   const updates = [], waits = [];
   ui.activity = ui.report = text => updates.push(text);
   ui.delay = ms => waits.push(ms);
@@ -973,7 +973,7 @@ test('A request for 340 artists keeps all useful catalogs when 292 have missing 
   assert.equal(log.filter(s => s.includes('Missing release links')).length, 292);
   assert.ok(log.some(s => s.startsWith('Skipped ')));
   assert.ok(!operations.some(s => /Missing release links|^Skipped |warning/i.test(s)));
-  assert.match(operations.at(-1), /340 songs.*Skipped names, artist pages or releases: 4/);
+  assert.match(operations.at(-1), /340 songs.*skipped 4 names, artist pages or releases/);
   assert.equal((await ui.db('imports.status')).scan, null);
 });
 
@@ -1036,8 +1036,8 @@ test('each operation measures only new work in active minutes, and averages all 
     assert.equal(stats.speed, '10');
     assert.equal(stats[metric], '125');
   }
-  const current = {'Songs confirmed':149, 'Completed groups':3, 'Songs still to add':51};
-  const stats = operationStatistics('random', current, {'Songs confirmed':99}, 60000);
+  const current = {'Songs accepted':149, 'Completed groups':3, 'Songs not yet sent':51};
+  const stats = operationStatistics('random', current, {'Songs accepted':99}, 60000);
   assert.equal(stats.speed, '50');
   assert.equal(stats['Songs per completed group'], '49.67');
   assert.equal(stats.estimate, '00:01:01');

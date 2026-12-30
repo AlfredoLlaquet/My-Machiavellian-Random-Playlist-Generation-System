@@ -4,6 +4,8 @@ import {
   drawSongs, createListeningPlaylist, createSavedPlaylist, checkListeningPlaylist, finishListeningPlaylist,
   defaultPlaylistName
 } from '../extension/actions.js';
+import { checkedReport, createReport } from '../extension/diagnostics.js';
+import { comparePlaylist } from '../extension/playlist-check.js';
 import { nativeFixture } from './native-fixture.mjs';
 
 test('Random Songs uses the local calendar date, with two digits for the month and day', () => {
@@ -167,6 +169,7 @@ test('a failed rating lookup neither retries nor delays a full playlist', async 
   assert.deepEqual(writes.map(ids => ids.length), [50, 50, 5]);
   assert.equal(new Set(songs).size, 105);
   assert.equal(result.count, 105);
+  assert.deepEqual(ui.warnings, []);
   assert.deepEqual(ui.waits, []);
   assert.equal(await ui.db('actions.sample'), null);
 });
@@ -322,7 +325,7 @@ test('more than fifty independent playback failures still allow the other songs 
   assert.deepEqual(new Set(songs), new Set(plays.slice(51)));
 });
 
-test('a lost creation reply needs an explicit address and matching ownership, title and ordered songs', async t => {
+test('a lost creation reply needs an explicit address and matching ownership, title and songs in any order', async t => {
   const ui = await collection(t, rows(51));
   let created = 0, additions = 0;
   const songs = [], checks = [];
@@ -349,9 +352,8 @@ test('a lost creation reply needs an explicit address and matching ownership, ti
     [playlist(songs, { owned: false }), /identify/],
     [playlist(songs, { name: source.title }), /identify/],
     [playlist(songs, { headerId: other.id }), /different playlist/],
-    [playlist(songs, { count: 51 }), /hid some songs/],
-    [playlist(songs.slice().reverse()), /differs/],
-    [playlist([...songs, track(999).id]), /differs/]
+    [playlist(songs, { count: 51 }), /did not identify every playlist entry/],
+    [playlist([...songs, track(999).id]), error => error.display.includes('1 unexpected song')]
   ]) {
     ui.post = (endpoint, body) => {
       assert.equal(endpoint, 'browse');
@@ -368,7 +370,7 @@ test('a lost creation reply needs an explicit address and matching ownership, ti
     }
     if (endpoint === 'browse') {
       assert.deepEqual(body, { browseId: 'VL' + destination });
-      return playlist(songs);
+      return playlist(songs.slice().reverse());
     }
     assert.equal(endpoint, 'browse/edit_playlist');
     assert.equal(body.playlistId, destination);
@@ -604,9 +606,9 @@ for (const [artists, percent, maximum, expected] of [[667, 0.15, 3, 2000], [666,
     for (const id of songs) observed[Math.floor(Number(id) / 4)]++;
     assert.equal(Math.max(...observed), maximum);
     assert.equal(result.selection.highest, maximum);
-    assert.equal(ui.counts['Songs confirmed'], expected);
-    assert.equal(ui.counts['Songs awaiting a check'], 0);
-    assert.equal(ui.counts['Songs still to add'], 0);
+    assert.equal(ui.counts['Songs accepted'], expected);
+    assert.equal(ui.counts['Songs awaiting confirmation'], 0);
+    assert.equal(ui.counts['Songs not yet sent'], 0);
   });
 }
 
@@ -656,5 +658,190 @@ test('a late dislike, lost addition and restart cannot spend a place reserved by
   assert.equal(calls.filter(x => x === 'browse/edit_playlist').length, 2);
   assert.equal(calls.filter(x => x === 'music/get_queue').length, 3);
   assert.equal(calls.filter(x => x === 'player').length, 1);
-  assert.equal(ui.counts['Songs without a clear rating'], 2);
+  assert.equal(ui.counts['Ratings not read'], 2);
+});
+
+function alternate(id, title, duration) {
+  const flexColumns = [{ text: title }, { text: artist.name, navigationEndpoint: { browseEndpoint: { browseId: artist.id } } }]
+    .map(run => ({ musicResponsiveListItemFlexColumnRenderer: { text: { runs: [run] } } }));
+  return { musicResponsiveListItemRenderer: {
+    playlistItemData: { videoId: id }, flexColumns,
+    fixedColumns: [{ musicResponsiveListItemFixedColumnRenderer: { text: { simpleText: duration } } }]
+  } };
+}
+
+test('Finishing a 2,000-song playlist reads 20 pages once, accepts a compilation and sends no edits', async t => {
+  const tracks = rows(2000).map(song => ({ ...song, duration: '3:40' }));
+  const ui = await collection(t, tracks);
+  const ids = tracks.map(song => song.id);
+  let job = await ui.db('actions.sampleStart', { title, ids, read: 382, unknown: 1618 });
+  const advance = async changes => {
+    job = await ui.db('actions.sampleAdvance', { key: job.key, sequence: job.sequence, destination, ...changes });
+  };
+  await advance({});
+  while (job.confirmed < ids.length) {
+    await advance({ confirmed: job.sent, acknowledged: true });
+    if (job.sent < ids.length) await advance({ confirmed: job.confirmed, batch: ids.slice(job.sent, job.sent + 50) });
+  }
+  assert.equal(job.summary.groups, 40);
+  await ui.restart();
+  let pages = 0, lookups = 0;
+  const local = ui.db;
+  ui.db = (op, data) => {
+    if (op === 'actions.sampleDetails') {
+      lookups++;
+      assert.deepEqual(data.ids, [ids[0]]);
+    }
+    return local(op, data);
+  };
+  const page = playlist(ids.slice().reverse());
+  const shelf = page.contents.musicPlaylistShelfRenderer;
+  const entries = shelf.contents;
+  entries[1999] = alternate(track(9999).id, 'Track 0', '3:55');
+  ui.post = (endpoint, body) => {
+    assert.equal(endpoint, 'browse');
+    const contents = entries.slice(100 * pages, 100 * ++pages);
+    if (pages < 20) contents.push({ continuationItemRenderer: {
+      continuationEndpoint: { continuationCommand: { token: 'next' + pages } }
+    } });
+    if (pages === 1) {
+      assert.equal(body.browseId, 'VL' + destination);
+      shelf.contents = contents;
+      return page;
+    }
+    return { onResponseReceivedActions: [{ appendContinuationItemsAction: { continuationItems: contents } }] };
+  };
+  const result = await finishListeningPlaylist(ui, job.key);
+  assert.equal(result.count, 2000);
+  assert.equal(result.selection.unknown, 1618);
+  assert.equal(pages, 20);
+  assert.equal(lookups, 1);
+  assert.deepEqual(ui.waits, []);
+  assert.deepEqual(ui.warnings, []);
+  assert.equal(await ui.db('actions.sample'), null);
+});
+
+test('Alternates require the artist credits, title and a known duration within 15 seconds either way', async () => {
+  const selected = track(1, { duration: '1:00:00', artists: [artist, collaborator] });
+  const other = { ...selected, id: track(2).id, title: '  TRACK   1 ', artists: [collaborator, artist] };
+  const job = { ids: [selected.id], sent: 1, confirmed: 1 };
+  for (const [changes, matches] of [
+    [{ duration: '59:45' }, 1], [{ duration: '1:00:15' }, 1],
+    [{ duration: '59:44' }, 0], [{ duration: '1:00:16' }, 0],
+    [{ duration: '' }, 0], [{ duration: '59:60' }, 0], [{ duration: '1:00:xx' }, 0],
+    [{ artists: [artist] }, 0], [{ artists: [] }, 0], [{ title: 'Other' }, 0], [{ title: '' }, 0]
+  ]) {
+    const result = await comparePlaylist(job, [{ ...other, ...changes }], () => [selected]);
+    assert.equal(result.substitutes, matches, JSON.stringify(changes));
+    assert.equal(result.missing, 1 - matches);
+    assert.equal(result.unexpected, 1 - matches);
+  }
+  const exact = await comparePlaylist(job, [{id: selected.id}], () => assert.fail('No lookup needed'));
+  assert.equal(exact.exact, 1);
+  assert.equal((await comparePlaylist(job, [other], () => [])).missing, 1);
+});
+
+test('One-to-one matching reserves exact IDs and handles overlapping duration ranges', async () => {
+  const songs = ['3:00','3:20','3:10'].map((duration, i) => track(i, { title:'One song', duration }));
+  const job = { ids:songs.map(row => row.id), sent:3, confirmed:3 };
+  const listed = [track(8, {title:'One song',duration:'3:10'}), track(9, {title:'One song',duration:'2:45'}), songs[2]];
+  const lookup = ids => songs.filter(row => ids.includes(row.id));
+  const result = await comparePlaylist(job, listed, lookup);
+  assert.deepEqual(result.checked, job.ids);
+  assert.equal(result.exact, 1);
+  assert.equal(result.substitutes, 2);
+  const repeated = await comparePlaylist(job, [listed[0], listed[0], songs[2]], lookup);
+  assert.equal(repeated.missing, 1);
+  assert.equal(repeated.duplicates, 1);
+  assert.equal(repeated.unexpected, 0);
+});
+
+test('A genuine mismatch preserves the selection and reports counts without private details or a retry loop', async t => {
+  const ui = await collection(t, rows(5).map(song => ({ ...song, duration:'3:00' })));
+  const job = await ui.db('actions.sampleStart', { title, ids: rows(5).map(song => song.id) });
+  await ui.db('actions.sampleAdvance', { key:job.key, sequence:job.sequence, destination });
+  const saved = await ui.db('actions.sample');
+  const log = createReport('Random Songs','Finish saved playlist',{app:'5.4.0'});
+  ui.progress = facts => log.progress(facts);
+  const privateLog = [];
+  ui.record = line => privateLog.push(line);
+  const page = playlist([saved.ids[4], saved.ids[3], saved.ids[3], track(8).id, track(9).id]);
+  page.contents.musicPlaylistShelfRenderer.contents.splice(3, 2,
+    alternate(track(8).id, 'Track 1', '3:15'), alternate(track(9).id, 'Track 2', '3:16'));
+  ui.post = endpoint => { assert.equal(endpoint, 'browse'); return page; };
+  await assert.rejects(finishListeningPlaylist(ui), error => {
+    assert.equal(privateLog.filter(line => line.includes('Missing song')).length, 2);
+    assert.ok(privateLog.some(line => line.includes('Unexpected song') && line.includes('Track 2')));
+    assert.ok(privateLog.some(line => line.includes('Extra copy') && line.includes(saved.ids[3])));
+    assert.match(error.display, /3 of 5 expected songs.*2 missing songs, 1 unexpected song, and 1 extra copy/);
+    assert.doesNotMatch(error.display, /Finish saved playlist|Music confirmed/);
+    const report = log.render('Failed', error);
+    assert.equal(checkedReport(report), report);
+    for (const fact of ['Stage: Comparing the playlist with the saved selection', 'Songs matched by video ID: 2',
+      'Songs matched with a different video ID: 1', 'Missing songs: 2', 'Unexpected songs: 1', 'Extra copies: 1'])
+      assert.ok(report.includes(fact), fact);
+    for (const value of [title, artist.name, artist.id, destination, 'Track 1', ...saved.ids]) assert.ok(!report.includes(value));
+    return true;
+  });
+  assert.deepEqual(ui.waits, []);
+  assert.deepEqual(await ui.db('actions.sample'), saved);
+  for (const invalid of [[track(42).id], [saved.ids[0], saved.ids[0]]])
+    await assert.rejects(ui.db('actions.sampleDetails', {key:saved.key, sequence:saved.sequence, ids:invalid}), /changed/);
+});
+
+test('A partial first group can be out of order and have gaps. Only the missing songs are sent', async t => {
+  const ui = await collection(t, rows(5));
+  const ids = rows(5).map(row => row.id);
+  const job = await ui.db('actions.sampleStart', { title, ids });
+  await ui.db('actions.sampleAdvance', { key:job.key, sequence:job.sequence, destination });
+  const listed = [ids[3],ids[1]];
+  const writes = [];
+  ui.post = (endpoint, body) => {
+    if (endpoint === 'browse') return playlist(listed.reverse());
+    if (endpoint === 'music/get_queue') return ratings(body.videoIds);
+    assert.equal(endpoint, 'browse/edit_playlist');
+    const group = body.actions.map(entry => entry.addedVideoId);
+    writes.push([...group]);
+    listed.push(...group);
+    return { status:'STATUS_SUCCEEDED', playlistEditResults:group.reverse().map(videoId => ({
+      playlistEditVideoAddedResultData:{ videoId }
+    })) };
+  };
+  await finishListeningPlaylist(ui);
+  assert.deepEqual(writes, [[ids[0], ids[2], ids[4]]]);
+  assert.deepEqual(ui.waits, [2000,5000,10000]);
+  assert.equal(await ui.db('actions.sample'), null);
+});
+
+test('Checking a complete playlist after a lost creation reply finishes the job in one step', async t => {
+  const ui = await collection(t, rows(2));
+  const ids = rows(2).map(row => row.id);
+  const saved = await ui.db('actions.sampleStart', { title, ids });
+  ui.post = endpoint => {
+    assert.equal(endpoint, 'browse');
+    return playlist(ids.slice().reverse());
+  };
+  const result = await checkListeningPlaylist(ui, saved, destination);
+  assert.equal(result.count, 2);
+  assert.equal(await ui.db('actions.sample'), null);
+  assert.deepEqual(ui.warnings, []);
+});
+
+test('A later edit cannot move an earlier confirmed song back into the queue', async t => {
+  const ui = await collection(t, rows(4));
+  const ids = rows(4).map(row => row.id);
+  const saved = await ui.db('actions.sampleStart', { title, ids, firstCount:2 });
+  const first = await ui.db('actions.sampleAdvance', { key:saved.key, sequence:saved.sequence, destination });
+  const job = await ui.db('actions.sampleAdvance', {
+    key:first.key, sequence:first.sequence, destination, confirmed:2, batch:ids.slice(2)
+  });
+  await assert.rejects(ui.db('actions.sampleAdvance', {
+    key:job.key, sequence:job.sequence, destination, confirmed:2, checked:ids.slice(2), verified:true
+  }), /previously confirmed/);
+  ui.post = endpoint => {
+    assert.equal(endpoint, 'browse');
+    return playlist(ids.slice(1));
+  };
+  await assert.rejects(finishListeningPlaylist(ui), error => error.display.includes('1 missing song'));
+  assert.deepEqual(await ui.db('actions.sample'), job);
 });

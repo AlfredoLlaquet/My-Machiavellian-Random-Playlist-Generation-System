@@ -15,7 +15,7 @@ FILES = [
     "extension/app.html", "extension/app.js", "extension/app.css", "extension/music.js",
     "extension/connection.js", "extension/collection.js", "extension/imports.js", "extension/import-progress.js",
     "extension/diagnostics.js", "extension/report-messages.js", "extension/albums.js",
-    "extension/actions.js", "extension/ratings.js", "extension/cores.js", "extension/icons/LICENSE.txt",
+    "extension/actions.js", "extension/playlist-check.js", "extension/ratings.js", "extension/cores.js", "extension/icons/LICENSE.txt",
     "native/install.py", "native/host.py", "native/database.py", "native/imports.py", "native/actions.py",
     "native/albums.py",
 ]
@@ -131,9 +131,16 @@ group of songs. It tries to replace songs you disliked. If Music leaves
 out a rating or the check fails, Random Songs keeps the song. You do
 not need to refresh the collection or turn on playback checks.
 
+Random Songs checks the playlist in any order. If Music uses a different
+video ID, MMRPGS accepts the song when the title and artists match and
+the durations differ by no more than 15 seconds.
+
 Music can take a moment to show the new playlist. Random Songs waits
-and checks again automatically. If it still cannot verify the songs,
-choose Finish saved playlist later.
+and checks again automatically. If the playlist is still unavailable,
+choose Finish saved playlist later. If songs are missing, unexpected or
+repeated, MMRPGS lists the counts and keeps your selection. Open playlist
+takes you to the playlist in YouTube Music.
+
 If the creation reply went missing, find the playlist in Music, paste
 its address and choose Check this listening playlist. Create saved
 playlist is available only if the request was refused or never sent.

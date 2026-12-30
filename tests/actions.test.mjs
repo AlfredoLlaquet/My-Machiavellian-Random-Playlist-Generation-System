@@ -152,10 +152,10 @@ test('after a lost response, Random Songs checks ratings again only for songs st
   assert.deepEqual(checks, [job.ids.slice(0, 50), job.ids.slice(50, 100)]);
   assert.equal(destination.length, 53);
   assert.equal(job.confirmed, 50);
-  assert.equal(ui.counts['Songs confirmed'], 50);
+  assert.equal(ui.counts['Songs accepted'], 50);
   await ui.restart();
   destination.unshift(vid(10000));
-  await assert.rejects(finishListeningPlaylist(ui), /differs/);
+  await assert.rejects(finishListeningPlaylist(ui), error => error.display.includes('1 unexpected song'));
   assert.equal(checks.length, 2);
   destination.shift();
   const result = await finishListeningPlaylist(ui);
@@ -166,7 +166,7 @@ test('after a lost response, Random Songs checks ratings again only for songs st
   assert.equal(new Set(destination).size, options.count);
   assert.equal(await ui.db('actions.sample'), null);
   assert.equal((await ui.db('collection.status')).songs, 130);
-  assert.equal(ui.counts['Songs confirmed'], options.count);
+  assert.equal(ui.counts['Songs accepted'], options.count);
   assert.deepEqual(ui.warnings, []);
 });
 
@@ -382,10 +382,10 @@ test('a stale listening playlist cannot cause a confirmed final batch to be sent
     destination.push(...body.actions.map(a => a.addedVideoId));
     return succeeded;
   };
-  await assert.rejects(createListeningPlaylist(ui, { ...options, count: 60 }), /not shown/);
+  await assert.rejects(createListeningPlaylist(ui, { ...options, count: 60 }), error => error.display.includes('10 missing songs'));
   await ui.restart();
   assert.equal((await ui.db('actions.sample')).confirmed, 60);
-  await assert.rejects(finishListeningPlaylist(ui), /not shown/);
+  await assert.rejects(finishListeningPlaylist(ui), error => error.display.includes('10 missing songs'));
   stale = false;
   await finishListeningPlaylist(ui);
   assert.equal(edits, 1);
@@ -439,7 +439,7 @@ test('Random Songs waits for missing contents after creation and the last edit w
   assert.deepEqual(calls, ['music/get_queue', 'playlist/create', 'browse', 'browse',
     'music/get_queue', 'browse/edit_playlist', 'browse', 'browse']);
   assert.deepEqual(waits, [2000, 2000]);
-  assert.ok(messages.some(text => text.includes('make the playlist available')));
+  assert.ok(messages.some(text => text.includes('show the full playlist')));
   assert.equal(new Set(destination).size, 60);
   assert.deepEqual(ui.warnings, []);
   assert.equal(await ui.db('actions.sample'), null);

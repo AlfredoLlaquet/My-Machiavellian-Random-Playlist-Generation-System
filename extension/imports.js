@@ -629,13 +629,15 @@ async function sendBatches(ui, request, writer, limit) {
           ' Check that the last destination is still editable in YouTube Music.' : '';
         refusal.message = 'YouTube Music refused the last group of songs (HTTP ' + refusal.httpStatus + '). ' +
           'Add Songs saved the results and kept ' + songCount(last.remaining) + ' in the queue.' + access +
-          ' Choose Resume additions to try again.';
+          (last.remaining && status.canAdd ? ' Choose Resume additions to try again.' : '');
         throw refusal;
       }
       ui.report('MMRPGS added ' + songCount(last.added) + ' and found ' + songCount(last.existing) +
         ' already in the collection.' +
-        (last.artistsPartial ? ' Incomplete artist catalogs: ' + format(last.artistsPartial) + '.' : '') +
-        (last.skipped ? ' Skipped names, artist pages or releases: ' + format(last.skipped) + '.' : '') +
+        (last.artistsPartial ? ' MMRPGS could read only part of ' + format(last.artistsPartial) +
+          (last.artistsPartial === 1 ? ' artist’s catalog.' : ' artists’ catalogs.') : '') +
+        (last.skipped ? ' It skipped ' + format(last.skipped) +
+          (last.skipped === 1 ? ' name, artist page or release.' : ' names, artist pages or releases.') : '') +
         (last.remaining ?
           ' Choose Resume additions to continue with the remaining ' + songCount(last.remaining) + '.' : ''));
       return last;
@@ -666,7 +668,7 @@ async function sendBatches(ui, request, writer, limit) {
       if (creating && error.definite && error.httpStatus && !error.fatal && !error.unsent && !error.canceled)
         error.message = 'YouTube Music refused to create the playlist (HTTP ' + error.httpStatus + '). ' +
           'Your progress is saved. Choose ' + (request.streaming ? 'Resume Add Songs' : 'Resume additions') +
-          ' to try again or Use a playlist you created manually.';
+          (request.streaming ? ' to try again.' : ' to try again or Use a playlist you created manually.');
       if (creating || error.unsent || error.fatal || error.canceled ||
           ![400, 403, 404, 410, 413].includes(error.httpStatus)) throw error;
       // Only a definite refusal leaves capacity and membership known. Move
@@ -851,7 +853,10 @@ export function mountImports(application) {
         await ui.db('imports.use', {job, id});
       }
       const status = await ui.db('imports.status');
-      ui.report('Destination saved. ' + (status.scan?.id === job ? 'Choose Resume Add Songs to continue.' : status.canAdd ? 'Choose Resume additions to continue.' : waitingForCollection(status)));
+      const next = status.scan?.id === job ? ' Choose Resume Add Songs to continue.' :
+        status.last?.id !== job || !status.last.remaining ? '' :
+          status.canAdd ? ' Choose Resume additions to continue.' : ' ' + waitingForCollection(status);
+      ui.report('Destination saved.' + next);
     }));
   }
 

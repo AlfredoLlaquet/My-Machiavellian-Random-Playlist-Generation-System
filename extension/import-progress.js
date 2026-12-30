@@ -46,11 +46,11 @@ export function importStatistics(job, start, active) {
 
 const displays = {
   random: {
-    title: 'Random Songs', speed: 'Songs confirmed', rate: 'Songs confirmed per minute',
+    title: 'Random Songs', speed: 'Songs accepted', rate: 'Songs accepted per minute',
     groups: [
       ['Songs requested', 'Eligible songs', 'Songs selected', 'Requested limit per artist', 'Most songs by one artist', 'Artist limit passes'],
-      ['Songs confirmed', 'Songs awaiting a check', 'Songs still to add', 'Completed groups', 'Songs per completed group', 'Replacements'],
-      ['Ratings read', 'Songs without a clear rating', 'Disliked songs skipped', 'Unavailable songs found during playback checks',
+      ['Songs accepted', 'Songs awaiting confirmation', 'Songs not yet sent', 'Completed groups', 'Songs per completed group', 'Replacements'],
+      ['Ratings read', 'Ratings not read', 'Disliked songs skipped', 'Unavailable songs found during playback checks',
         'Playback checks without a result', 'Songs approved for playback']
     ]
   },
@@ -89,9 +89,9 @@ export function operationStatistics(tool, totals, initial, active) {
   result.speed = active > 0 ? decimal(Math.max(0, completed) * 60000 / active) : '—';
   if (totals.recovered != null) result.recovered = count(totals.recovered);
   if (tool === 'random' && totals['Completed groups'])
-    result['Songs per completed group'] = decimal(totals['Songs confirmed'] / totals['Completed groups']);
-  if (tool === 'random' && completed > 0 && active > 0 && totals['Songs still to add'] > 0)
-    result.estimate = duration(active * totals['Songs still to add'] / completed);
+    result['Songs per completed group'] = decimal(totals['Songs accepted'] / totals['Completed groups']);
+  if (tool === 'random' && completed > 0 && active > 0 && totals['Songs not yet sent'] > 0)
+    result.estimate = duration(active * totals['Songs not yet sent'] / completed);
   else if (tool === 'random') result.estimate = '—';
   return result;
 }
@@ -233,17 +233,14 @@ export function createImportProgress(el, tool = 'import') {
     },
     summary() {
       if (!display || !job) return '';
-      if (tool === 'random' && job['Songs confirmed'] != null && job['Songs requested'] != null) {
-        const pending = job['Songs awaiting a check'];
-        return ' Music confirmed ' + count(job['Songs confirmed']) + ' of ' + count(job['Songs requested']) +
-          ' requested songs.' + (pending ? ' Check the last ' + count(pending) + (pending === 1 ? ' song.' : ' songs.') : '');
-      }
+      if (tool === 'random' && job['Songs awaiting confirmation'])
+        return ' MMRPGS will check the last group before adding any more songs.';
       if (tool === 'artists' && job['Profiles processed'] != null)
         return ' MMRPGS processed ' + count(job['Profiles processed']) + ' profiles. ' + count(job['Profiles remaining']) +
-          ' remain. Check the list for unconfirmed subscriptions.';
+          ' remain.' + (job['Artist profiles awaiting a subscription check'] ? ' See Check pending subscriptions.' : '');
       if (tool === 'duplicates' && job['Repeated songs found'] != null)
         return ' Music removed ' + count(job['Extra entries removed']) +
-          ' extra entries. Review any unconfirmed removals below.';
+          ' extra entries.' + (job['Removals awaiting a check'] ? ' See Unconfirmed removal.' : '');
       if (tool === 'likes' && job['Songs liked'] != null)
         return ' Music accepted ' + count(job['Songs liked']) + ' Likes and rejected ' + count(job['Likes rejected']) +
           '.' + (job['Likes to check'] ? ' See Likes to check for unconfirmed requests.' : '');

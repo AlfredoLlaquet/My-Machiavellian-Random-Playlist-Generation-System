@@ -30,6 +30,8 @@ NEXT_ARTIST = "UC" + "B" * 22
 def track(video, name):
     credit = {"text": "Test artist", "navigationEndpoint": {"browseEndpoint": {"browseId": ARTIST}}}
     entry = {"playlistItemData": {"videoId": video, "playlistSetVideoId": "entry-" + video},
+             "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {
+                 "text": {"simpleText": "3:15" if video == "v1234567893" else "3:00"}}}],
              "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {
                  "text": {"runs": [value]}}} for value in ({"text": name}, credit)]}
     if video == ADDED:
@@ -93,9 +95,19 @@ class Music(http.server.BaseHTTPRequestHandler):
             data = {"responseContext": {}}
         elif request in ("VLPLsource", "VLPLdraw"):
             identifier = request[2:]
-            videos = self.server.draw if identifier == "PLdraw" else [VIDEO, OTHER]
+            videos = [VIDEO, OTHER]
+            if identifier == "PLdraw":
+                videos = list(reversed(self.server.draw))
+                # The first full read contains a duplicate. On recheck Music
+                # shows a compilation recording for one of the source songs.
+                if self.server.calls.count(request) == 2:
+                    videos[1] = videos[0]
+                else:
+                    videos[videos.index(next(v for v in videos if v != ADDED))] = "v1234567893"
+            items = [track(v, "Test song") for v in videos]
+            items[1]["musicResponsiveListItemRenderer"]["playlistItemData"]["playlistSetVideoId"] += "-second"
             data = {"contents": {"musicPlaylistShelfRenderer": {
-                    "playlistId": identifier, "contents": [track(v, "Test song") for v in videos]}}}
+                    "playlistId": identifier, "contents": items}}}
         elif request in (ARTIST, NEXT_ARTIST):
             data = {"header": {"musicImmersiveHeaderRenderer": {
                 "title": {"simpleText": "Test artist"},
@@ -360,7 +372,7 @@ def make_test_extension(home, site, first, scenario=None):
                 await download !== names + "\\n") throw Error("The artist exports differ from the displayed list.");
             await visit("duplicates", "Find duplicates");
             button("Find duplicates").click();
-            await until(() => get("#message").textContent.includes("Found 0"));
+            await until(() => get("#message").textContent.includes("No song appears more than once"));
             await visit("likes", "Start liking songs");
             button("Start liking songs").click();
             await until(() => get("#message").textContent.includes("1 song liked"));
@@ -384,9 +396,17 @@ def make_test_extension(home, site, first, scenario=None):
             percent.value = "100";
             percent.dispatchEvent(new Event("input"));
             button("Create playlist").click();
-            await until(() => get("#process").hidden && get("#message").textContent.includes("Created"));
-            for (const [label, expected] of [["Songs confirmed","2"], ["Replacements","1"],
-                ["Disliked songs skipped","1"], ["Songs awaiting a check","0"], ["Songs per completed group","2"]]) {
+            await until(() => get("#process").hidden && button("Finish saved playlist"), true, "the duplicate");
+            const failure = get("#message").textContent;
+            if (!failure.includes("1 missing song and 1 extra copy") || /Finish saved playlist|Music confirmed/.test(failure))
+              throw Error("Misleading playlist error. " + failure);
+            button("Finish saved playlist").click();
+            await until(() => get("#process").hidden && get("#message").textContent.includes("is ready"));
+            if (get("footer").dataset.state !== "circle-check" || button("Finish saved playlist") ||
+                /recording|order|discrepancy|warning/i.test(get("#message").textContent))
+              throw Error("A complete playlist needs only the ordinary success message.");
+            for (const [label, expected] of [["Songs accepted","2"], ["Replacements","1"],
+                ["Disliked songs skipped","1"], ["Songs awaiting confirmation","0"], ["Songs per completed group","2"]]) {
               if (get('#random [data-count="' + label + '"]').textContent !== expected) throw Error("Wrong " + label);
             }
             if (!get("#random-log").value.includes("Verified 2 of 2")) throw Error("Missing final verification.");
@@ -439,7 +459,7 @@ def check_browser(home, site, archive, server, first, *, verify_requests=None, t
                     "playlist/create", "browse/edit_playlist", NEXT_ARTIST]
         if not first:
             expected += ["browse/edit_playlist", "like/like", "music/get_queue", "music/get_queue",
-                         "playlist/create", "VLPLdraw", "VLPLdraw"]
+                         "playlist/create", "VLPLdraw", "VLPLdraw", "VLPLdraw"]
         if verify_requests:
             verify_requests(first)
         else:

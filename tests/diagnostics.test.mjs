@@ -25,7 +25,7 @@ test('Live reports identify unfinished requests without copying private labels o
   assert.doesNotMatch(log.render('Stopped'), /Waiting for:/);
 });
 
-const environment = {app:'5.3.2', firefox:'162.0.2', os:'freebsd'};
+const environment = {app:'5.4.0', firefox:'162.0.2', os:'freebsd'};
 const secret = 'never-copy-this';
 const reply = result => ({ok:true, metadata:{status:200}, result});
 const makeLog = () => createReport('Collection', 'Refresh entire collection', environment);
@@ -164,7 +164,7 @@ test('Private labels, disguised helper errors and hostile saved warnings stay ou
   assert.equal(checkedReport(text), text);
   const injected = [
     'Operation: ' + name, name + ': 2', 'Last local operation: actions.' + name,
-    'HTTP 403 ' + name, 'Version: 5.3.2 ' + name, '#31 · player · attempt 1 · 4 ms · error ' + name,
+    'HTTP 403 ' + name, 'Version: 5.4.0 ' + name, '#31 · player · attempt 1 · 4 ms · error ' + name,
     'Error. ' + name + '. The original wording was omitted to avoid sharing private information.',
     'Extension source lines: ' + name + '/app.js:8', name, name + 'Error'
   ];

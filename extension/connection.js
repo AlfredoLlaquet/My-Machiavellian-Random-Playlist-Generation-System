@@ -33,7 +33,7 @@ const repeatable = new Set([
 ]);
 
 export function connectDatabase(port, account, lost, reopen, notify, clock = globalThis) {
-  const version = globalThis.browser?.runtime?.getManifest?.().version ?? '5.3.2';
+  const version = globalThis.browser?.runtime?.getManifest?.().version ?? '5.4.0';
   let sequence = 0, closed = false, opening, expected, reconnected = false;
   const waiting = new Map();
   let deadline, stopping = false;

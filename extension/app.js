@@ -121,7 +121,7 @@ function show(message, state) {
   byId('message').parentElement.scrollTop = 0;
 }
 function error(reason) {
-  show(reason?.message || String(reason), 'circle-x');
+  show(reason?.display || reason?.message || String(reason), 'circle-x');
   const log = current?.log || newReport(disconnected ? 'Connect to the collection' : 'Update the dashboard');
   return saveReport(log.render('Failed', reason));
 }
@@ -260,7 +260,9 @@ function recoveryControl(job) {
 }
 function stopped() {
   const recovery = recoveryControl(current);
-  const next = recovery?.matches('button') ? ' Choose ' + recovery.textContent + ' in ' + byId('page-title').textContent +
+  const canResume = ['Resume refresh', 'Resume Add Songs', 'Resume additions', 'Resume liking songs',
+    'Finish saved playlist', 'Create saved playlist', 'Read missing album credits'].includes(recovery?.textContent);
+  const next = canResume ? ' Choose ' + recovery.textContent + ' in ' + byId('page-title').textContent +
     ' to continue.' : '';
   const tool = tools.find(item => item[0] === active)[1];
   return tool + ' stopped. Completed changes stay in place.' + (current.monitor?.summary() || '') + next;
@@ -324,12 +326,9 @@ async function run(title, action) {
     byId('latest-report').hidden = !lastReport;
     const problem = failure || stale || (disconnected && new Error('The local helper disconnected.'));
     if (failure?.fatal) collectionLock?.reset();
-    if (job.monitor && failure && !failure.canceled && !disconnected && !stale) {
-      const recovery = recoveryControl(job);
-      const advice = recovery && !failure.message?.includes(recovery.textContent) ?
-        ' Choose ' + recovery.textContent + ' to continue.' : '';
-      show((failure.message || String(failure)) + job.monitor.summary() + advice, 'circle-x');
-    }
+    if (failure && !failure.canceled && stale && !disconnected)
+      show((failure.display || failure.message || String(failure)) +
+        ' The dashboard could not show your latest progress. Choose Reload saved progress.', 'circle-x');
     job.monitor?.finish(problem || job.unfinished, byId('message').textContent);
     current = null;
     byId('reload-controls').disabled = sections.inert = false;

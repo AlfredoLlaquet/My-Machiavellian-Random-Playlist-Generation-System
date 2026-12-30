@@ -131,7 +131,7 @@ export async function refreshPlaylist(ui, id, {forAdditions = false, number} = {
   await ui.checkpoint();
   await ui.db('refresh.one', {...data, title, change:existing?.change ?? 0});
   ui.progress?.({'Playlists saved':1});
-  ui.report('Saved ' + title + ' with ' + format(data.count) + ' entries.');
+  ui.report('Saved ' + title + ' with ' + format(data.count) + (data.count === 1 ? ' entry.' : ' entries.'));
 }
 
 function keptChanges(ui, status) {
@@ -181,7 +181,10 @@ async function beginRefresh(ui, previous, mode, selection, includeAlbums) {
   const status = await ui.db('refresh.begin', request);
   if (incomplete) warnIncompleteList(ui, status.incompleteList, discovery.error);
   keptChanges(ui, status);
-  if (mode === 'list') ui.report('Saved ' + format(playlists.length) + ' playlist names. No songs were read.');
+  if (mode === 'list') ui.report('Saved ' + format(playlists.length) +
+    (playlists.length === 1 ? ' playlist name.' : ' playlist names.') +
+    (incomplete ? ' YouTube Music stopped returning pages. MMRPGS kept the other saved playlists.' : '') +
+    ' No songs were read.');
   return status;
 }
 
@@ -215,7 +218,7 @@ function progressFor(plan) {
 
 function playlistSummary(plan) {
   const remaining = plan.total - plan.done;
-  return format(plan.done) + ' of ' + format(plan.total) + ' playlists saved.' +
+  return format(plan.done) + ' of ' + format(plan.total) + (plan.total === 1 ? ' playlist saved.' : ' playlists saved.') +
     (plan.recovered ? ' That includes ' + format(plan.recovered) + ' saved on retry.' : '') +
     (remaining ? ' ' + format(remaining) + (remaining === 1 ? ' playlist still needs' : ' playlists still need') +
       ' another try.' : '');

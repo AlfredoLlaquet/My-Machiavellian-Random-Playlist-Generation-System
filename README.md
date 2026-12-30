@@ -21,7 +21,7 @@ You can also expand your collection by adding the missing songs of any artists y
 
 MMRPGS keeps a catalog of your collection on your computer. The music stays on YouTube Music. Even if your collection contains millions of songs spread across hundreds of playlists, you don’t have to read all those playlists again every time you want to listen to something different.
 
-[Download MMRPGS 5.3.2 for Firefox](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.3.2/MMRPGS-5.3.2.zip) · [SHA-256 checksum](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.3.2/MMRPGS-5.3.2.zip.sha256)
+[Download MMRPGS 5.4.0 for Firefox](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.4.0/MMRPGS-5.4.0.zip) · [SHA-256 checksum](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.4.0/MMRPGS-5.4.0.zip.sha256)
 
 <p align="center">
   <a href="screenshots/MMRPGS-Collection-I.webp"><img src="screenshots/MMRPGS-Collection-I.svg" alt="Collection showing more than 2.3 million distinct songs across 466 numbered playlists"></a><br>
@@ -98,7 +98,7 @@ MMRPGS keeps a catalog of your collection on your computer. The music stays on Y
 
 MMRPGS comes in two parts. The Firefox extension gives you a dashboard where you can choose artists, make playlists and browse your collection. A small Python program, called the *helper*, keeps the catalog on your computer. Firefox starts the helper for you whenever you open the dashboard.
 
-You’ll install the helper once for each version of MMRPGS. Firefox loads the extension as a temporary add-on, so you’ll need to [load it again](#open-mmrpgs-each-time-you-start-firefox) whenever you restart Firefox and you what to use MMRPGS. Your catalog and any unfinished work will be waiting for you.
+You’ll install the helper once for each version of MMRPGS. Firefox loads the extension as a temporary add-on, so you’ll need to [load it again](#open-mmrpgs-each-time-you-start-firefox) whenever you restart Firefox and you want to use MMRPGS. Your catalog and any unfinished work will be waiting for you.
 
 If you’ve already installed an earlier version, go straight to [Update an existing installation](#update-an-existing-installation).
 
@@ -154,13 +154,13 @@ If Python says it can’t find `sqlite3`, check which version of Python you ran.
 
 ### Download and extract MMRPGS
 
-Download [MMRPGS-5.3.2.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.3.2/MMRPGS-5.3.2.zip) and extract the entire archive. Open the resulting `MMRPGS-5.3.2` folder. You should see `START-HERE.txt` and two folders named `extension` and `native`.
+Download [MMRPGS-5.4.0.zip](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/releases/download/v5.4.0/MMRPGS-5.4.0.zip) and extract the entire archive. Open the resulting `MMRPGS-5.4.0` folder. You should see `START-HERE.txt` and two folders named `extension` and `native`.
 
-Keep the extracted `MMRPGS-5.3.2` folder somewhere easy to find. You’ll open the `extension` folder every time you load MMRPGS in Firefox.
+Keep the extracted `MMRPGS-5.4.0` folder somewhere easy to find. You’ll open the `extension` folder every time you load MMRPGS in Firefox.
 
 ### Install the Python helper
 
-Use the desktop account you normally use to run Firefox. Open a terminal in the `MMRPGS-5.3.2` folder you just extracted. If your file manager offers **Open in Terminal**, you can use that command while you’re in the folder.
+Use the desktop account you normally use to run Firefox. Open a terminal in the `MMRPGS-5.4.0` folder you just extracted. If your file manager offers **Open in Terminal**, you can use that command while you’re in the folder.
 
 Choose **one** of the following commands. On Linux, use the Python command from [the table for your distribution](#linux). Run it as yourself, without `sudo` or root privileges.
 
@@ -181,7 +181,7 @@ When the installer finishes, it tells you where it put the helper and where MMRP
 ### Open MMRPGS each time you start Firefox
 
 1. Enter `about:debugging#/runtime/this-firefox` in Firefox’s address bar. If an older copy of MMRPGS appears under **Temporary Extensions**, click **Remove** beside that copy.
-2. Click **Load Temporary Add-on**. Open the `MMRPGS-5.3.2` folder, open `extension` and select `manifest.json`. MMRPGS should now appear under **Temporary Extensions**.
+2. Click **Load Temporary Add-on**. Open the `MMRPGS-5.4.0` folder, open `extension` and select `manifest.json`. MMRPGS should now appear under **Temporary Extensions**.
 3. Open [YouTube Music](https://music.youtube.com/) and sign in to the account whose playlists you want to use. Wait for the page to finish loading.
 4. With YouTube Music still on the screen, click the MMRPGS record icon in Firefox’s Extensions menu or on the toolbar. Firefox opens the dashboard in a second tab.
 
@@ -193,13 +193,13 @@ MMRPGS keeps a separate catalog for each YouTube Music account. To use another a
 
 ### Update an existing installation
 
-Close any open MMRPGS dashboards. If you’re upgrading from 3.0.0 or 3.0.1, make sure you have room on disk for an extra copy of your catalog. The helper makes a backup before converting the old database. Versions 3.0.2 through 5.3.1 already use the current format.
+Close any open MMRPGS dashboards. If you’re upgrading from 3.0.0 or 3.0.1, make sure you have room on disk for an extra copy of your catalog. The helper makes a backup before converting the old database. Versions 3.0.2 through 5.3.2 already use the current format.
 
 1. [Extract the new version](#download-and-extract-mmrpgs) into its own folder.
 2. In that folder, [install the new helper](#install-the-python-helper) using the command without `--directory`. Choosing a different folder would tell the helper to look elsewhere for your catalog. It wouldn’t move your existing catalog there.
 3. [Load the new extension](#open-mmrpgs-each-time-you-start-firefox) and open the dashboard from the YouTube Music account you used before. Your saved collection should appear without a new refresh.
 
-You can also finish work you started with an earlier version. If you were halfway through making a playlist, [Random Songs](#finish-an-interrupted-playlist) remembers the order of your selection and checks which songs YouTube Music has already added. In [Add Songs](#resume-add-songs), you can continue with the artists you already entered.
+You can also finish work you started with an earlier version. If you were halfway through making a playlist, [Random Songs](#finish-an-interrupted-playlist) remembers your selection and checks which songs YouTube Music has already added. In [Add Songs](#resume-add-songs), you can continue with the artists you already entered.
 
 If **Collection** shows **Choose before resuming**, the earlier version didn’t record whether you wanted MMRPGS to read album credits. Check **Allow changes to the collection**, choose **Read album credits for List Artists** or **Leave album credits for later**, then click **Resume refresh**. MMRPGS will remember your choice.
 
@@ -432,15 +432,19 @@ If a rating is missing or unclear, MMRPGS keeps the song. If a request for ratin
 
 #### Finish an interrupted playlist
 
-**Songs selected** tells you how many songs MMRPGS has picked. **Songs confirmed** tells you how many YouTube Music has acknowledged or MMRPGS has found in the new playlist. **Songs awaiting a check** counts songs MMRPGS may already have sent. **Songs still to add** counts the rest of the selection.
+You can rearrange a playlist while MMRPGS is making it. YouTube Music can also substitute a track from a compilation for the one on the original album. When the video ID changes, MMRPGS accepts the song if the title and artists match and the two durations differ by **15 seconds or less**. The album can be different.
 
-YouTube Music sometimes gives MMRPGS the address of a new playlist before it shows the songs. If you see a message saying MMRPGS is waiting to check the playlist again, leave the dashboard open. MMRPGS will check the same playlist without creating a second one.
+**Songs selected** counts the songs in your selection. **Songs accepted** counts the songs YouTube Music has acknowledged or MMRPGS has already found in the playlist. **Songs awaiting confirmation** counts songs MMRPGS may have sent without getting a reply. **Songs not yet sent** counts the rest.
 
-If work stops, open **Random Songs** and look under **Unfinished playlist**. MMRPGS saved your selection in order before asking YouTube Music to create the playlist.
+Before declaring the playlist ready, MMRPGS checks the songs themselves. Sometimes YouTube Music returns the address before it shows the songs. Leave the dashboard open while MMRPGS waits and checks again.
 
-- If the request never went through, click **Create saved playlist**. MMRPGS checks your ratings again and uses the selection you already made.
-- If the playlist may already exist, look for it in YouTube Music. Paste its address into **New listening playlist address** and click **Check this listening playlist**. MMRPGS checks that you own it and that its name and song order match the saved selection. The check adds no songs.
-- Once MMRPGS knows which playlist to finish, click **Finish saved playlist**. It checks which songs are already there, leaves them in place and checks ratings for the remaining songs. If you’ve rearranged the songs, MMRPGS stops and keeps your selection.
+If work stops, open **Random Songs** and look under **Saved selection**.
+
+- If the creation request never went through, click **Create saved playlist**. MMRPGS checks your ratings again and uses your saved selection.
+- If the playlist may already exist, look for it in YouTube Music. Paste its address into **New listening playlist address** and click **Check this listening playlist**. MMRPGS checks the owner, name and songs. If all the songs are there, you’re done.
+- If you see **Finish saved playlist**, MMRPGS already knows which playlist to check. Click the button to check the songs and finish any remaining work. MMRPGS leaves the songs it finds in place. If YouTube Music has already accepted every addition, MMRPGS just checks the playlist.
+
+A playlist can have the right number of entries and still be missing a song. For example, YouTube Music might list another song twice. If the contents don’t match, MMRPGS tells you how many songs are missing, how many it didn’t expect and how many extra copies it found. The **Operation log** identifies the songs. **Open playlist** takes you to the playlist on YouTube Music. The diagnostic report includes counts and leaves out names and IDs.
 
 **Discard saved selection** erases the information MMRPGS needs to finish the playlist. Any playlist already on YouTube Music stays there. If you’ve checked your library and established that YouTube Music never created the playlist after a lost reply, discard the selection before making a new one.
 
@@ -536,7 +540,7 @@ The report includes program versions, what MMRPGS was doing, how far it got, att
 
 ### Remove the helper
 
-Close the dashboard and open a terminal in the `MMRPGS-5.3.2` folder you extracted. Use the same desktop account and Python command you used to install the helper.
+Close the dashboard and open a terminal in the `MMRPGS-5.4.0` folder you extracted. Use the same desktop account and Python command you used to install the helper.
 
 ```sh
 python3.11 native/install.py --uninstall
@@ -692,7 +696,9 @@ The [YouTube Music tab](extension/music.js) allows five seconds for a rating req
 | Looking up an artist or release in Add Songs | It can try twice more, after about 1 and 3 seconds. A missing link on one release doesn’t make it start the artist’s entire catalog again. |
 | Making another ordinary request for information | It can try twice more, after about 1 and 2 seconds. A definite refusal or a missing item generally gives it no reason to try again immediately. |
 
-When a listening playlist contains only the beginning of the saved selection, MMRPGS needs two consecutive results that agree before it can accept the shorter count. A missing page breaks that sequence. Extra songs, hidden entries or a different order make it unsafe to decide where to continue. MMRPGS keeps the selection for you.
+The [playlist check](extension/playlist-check.js) reads all the entries before comparing them. It reserves exact video ID matches first. If some IDs differ, the helper looks up the unmatched selections in the catalog on your computer. MMRPGS groups recordings with the same title and artist credits and compares the shortest durations first. Each entry can account for only one selection. The comparison requires no extra searches on YouTube Music.
+
+When an edit loses its reply, the playlist can contain just part of the last group. MMRPGS waits for two consecutive reads that show the same songs, including every song previously confirmed. An unreadable page breaks that sequence. MMRPGS saves the songs it found and sends only the remaining selections. If YouTube Music hides entries or shows an unexpected song or an extra copy, MMRPGS stops and keeps your selection.
 
 If the network goes down or YouTube Music asks MMRPGS to slow down, the [connection code](extension/connection.js) makes the tools wait together. For an outage or a rate limit, the waits grow from 5 seconds to 15, 30, 60, 120 and 240 seconds. MMRPGS adds a little random variation to spread out requests. It honors a longer delay specified by YouTube Music and gives a pending request for information the first chance to check whether service has returned.
 
@@ -702,9 +708,9 @@ If service still hasn’t returned after six waits, or if YouTube Music asks for
 
 If you want to use MMRPGS, the [download](#download-and-extract-mmrpgs) already contains the extension and the helper. The instructions here are for readers who want to build them from source or repeat the tests.
 
-Use a clean copy of the repository on FreeBSD or Linux. For version 5.3.2, download and extract the [source archive](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/archive/refs/tags/v5.3.2.zip). You’ll need Node.js 20 or 24, npm and Python 3.11 or later with SQLite support. For the browser tests you’ll also need Firefox and a disposable desktop where the tests can use the keyboard.
+Use a clean copy of the repository on FreeBSD or Linux. For version 5.4.0, download and extract the [source archive](https://github.com/AlfredoLlaquet/My-Machiavellian-Random-Playlist-Generation-System/archive/refs/tags/v5.4.0.zip). You’ll need Node.js 20 or 24, npm and Python 3.11 or later with SQLite support. For the browser tests you’ll also need Firefox and a disposable desktop where the tests can use the keyboard.
 
-Open a terminal in the folder containing `package.json`, `tools.json` and `mmrpgs.txt`. In the first two lines below, substitute the commands that start Python and Firefox on your system. Run the commands in the same terminal so the later steps can use those settings.
+Open a terminal in the folder containing `package.json`, `tools.json` and `BETTER_AGENTS.md`. In the first two lines below, substitute the commands that start Python and Firefox on your system. Run the commands in the same terminal so the later steps can use those settings.
 
 ```sh
 export PYTHON=python3.11
@@ -714,7 +720,7 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-Check that `node --version` reports the version you intended to test. The npm installation command uses the dependency versions recorded in `package-lock.json`. The check compares all seven bookmarklet installers with what their sources produce, generates the extension’s shared code and icons, runs the JavaScript and Python tests, then checks the ZIP archive, its contents and its SHA-256 checksum. On success, the final line begins with `Verified 37 files.` for version 5.3.2 and gives the checksum and archive name. The large database test runs separately.
+Check that `node --version` reports the version you intended to test. The npm installation command uses the dependency versions recorded in `package-lock.json`. The check compares all seven bookmarklet installers with what their sources produce, generates the extension’s shared code and icons, runs the JavaScript and Python tests, then checks the ZIP archive, its contents and its SHA-256 checksum. On success, the final line begins with `Verified 38 files.` for version 5.4.0 and gives the checksum and archive name. The large database test runs separately.
 
 #### How the download is assembled
 
@@ -724,7 +730,7 @@ The extension also needs to interpret playlists, artist pages and albums. The [c
 
 The [packaging script](scripts/package.py) puts the extension, icons and their license, helper, installation instructions and project license in the ZIP archive. MMRPGS itself is dedicated to the public domain under the [Unlicense](LICENSE).
 
-To build a new version, first update the version in the [Firefox manifest](extension/manifest.json) and [helper](native/host.py) together. The [maintenance guide](mmrpgs.txt) lists the other version checks, instructions, links and upgrade tests to review. After making those changes, run the following commands in the same terminal.
+To build a new version, first update the version in the [Firefox manifest](extension/manifest.json) and [helper](native/host.py) together. The [maintenance guide](BETTER_AGENTS.md) lists the other version checks, instructions, links and upgrade tests to review. After making those changes, run the following commands in the same terminal.
 
 ```sh
 npm run build
@@ -746,7 +752,7 @@ MMRPGS_DESKTOP_KEYS=1 "$PYTHON" tests/firefox_dashboard.py
 "$PYTHON" tests/firefox_refresh.py
 ```
 
-To test the actual download, extract the ZIP into a separate folder. Inside the extracted `MMRPGS-5.3.2` folder, create a folder called `tests` and copy just the three Python scripts named above into it. Change to the extracted `MMRPGS-5.3.2` folder and repeat those three commands there. That way, the tests use the program someone will install, including any mistakes in what the packager put in the archive.
+To test the actual download, extract the ZIP into a separate folder. Inside the extracted `MMRPGS-5.4.0` folder, create a folder called `tests` and copy just the three Python scripts named above into it. Change to the extracted `MMRPGS-5.4.0` folder and repeat those three commands there. That way, the tests use the program someone will install, including any mistakes in what the packager put in the archive.
 
 ### What the tests covered
 
@@ -771,7 +777,7 @@ The [two-session test](tests/firefox_smoke.py) gives MMRPGS an incomplete librar
 
 Next, the simulated website refuses an addition to a newly created playlist. The test checks that Add Songs tried to add music before looking up the second artist and that the counters and copied log reflect what happened. After Firefox restarts, the test opens the saved report and resumes the addition without another scan.
 
-The same test exercises the other four tools. It checks the date in the proposed playlist name against the computer’s date and the name sent to the website. The website returns two ratings in reverse order, then fails to supply a replacement song’s rating. When the test asks for the new playlist, the website initially leaves out its contents. The test checks that MMRPGS reads the same playlist again, creates just one playlist, saves the correct ratings and makes no extra rating request.
+The same test exercises the other four tools. It checks the date in the proposed playlist name against the computer’s date and the name sent to the website. The website returns two ratings in reverse order, then fails to supply a replacement song’s rating. When the test asks for the new playlist, the website initially leaves out its contents. On the second read, the website lists one song twice. The test checks that MMRPGS reports one missing song and one extra copy. On the next check the website returns both songs in reverse order, one from another recording 15 seconds longer. Firefox must show the ordinary completion message. The test also checks that MMRPGS creates only one playlist, saves the correct ratings and makes no extra rating request.
 
 The [dashboard test](tests/firefox_dashboard.py) tries all eight protected Collection buttons with permission off. It then enables them, dismisses their confirmation messages and repeats the operations with the Enter key. It checks the six controls that work independently of the checkbox, switches accounts, restores a backup and resumes a refresh.
 
@@ -785,10 +791,11 @@ For the 5.3.0 download, the first 671 requests took 225.3 seconds on the FreeBSD
 
 #### What the individual tools had to get right
 
-- [Random Songs](tests/random.test.mjs) filled 2,000 places from 667 solo artists with four songs each, with no more than three songs per artist. With 666 artists it stopped at 1,998 without creating a playlist. With 1,000 artists and a limit of 0.10%, nobody appeared more than twice. Another test changed the rating of song 51, lost the reply to a change and reopened the database. A guest appearance later in the playlist ruled out an otherwise suitable replacement.
+- [Random Songs](tests/random.test.mjs) resumed a selection of 2,000 songs with 40 groups already accepted and 1,618 ratings unread. The simulated website returned 20 pages in reverse song order and supplied a different recording on the last page. MMRPGS read each page once. It made no edits or rating requests. Separate tests accepted differences of 15 seconds in either direction and rejected differences of 16 seconds.
+- Random Songs filled 2,000 places from 667 solo artists with four songs each, with no more than three songs per artist. With 666 artists it stopped at 1,998 without creating a playlist. With 1,000 artists and a limit of 0.10%, nobody appeared more than twice. Another test changed the rating of song 51, lost the reply to a change and reopened the database. A guest appearance later in the playlist ruled out an otherwise suitable replacement.
 - [Add Songs](tests/imports.test.mjs) looked up 340 simulated artists. Of their catalogs, 292 lacked a release link and four more releases were unreadable. Every artist still had one usable release. MMRPGS began adding music before the second lookup and added all 340 usable songs exactly once. The [helper tests](tests/test_imports.py) also cover resuming a request from version 3.0.3.
 - [List Artists](tests/artists.test.mjs) kept the list available when a profile was inaccessible. [Delete Duplicates](tests/duplicates.test.mjs) kept the second copy of a song in one playlist, lost the reply to a removal and checked the result without sending another deletion. [Like Songs](tests/likes.test.mjs) preserved the playlist order and the remaining wait across a restart. Starting over left unconfirmed Likes on hold.
-- The [Collection tests](tests/extension.test.mjs) changed the account, selected playlists or backup between confirmation and the start of the operation. The [upgrade tests](tests/test_database.py) installed earlier helpers in disposable home folders. Upgrades from 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0, 5.3.0 and 5.3.1 preserved the custom collection folder, backup and unfinished work. The helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
+- The [Collection tests](tests/extension.test.mjs) changed the account, selected playlists or backup between confirmation and the start of the operation. The [upgrade tests](tests/test_database.py) installed earlier helpers in disposable home folders. Upgrades from 3.0.1, 3.0.2, 3.0.3, 4.0.0, 5.0.0, 5.1.0, 5.2.0, 5.3.0, 5.3.1 and 5.3.2 preserved the custom collection folder, backup and unfinished work. The helper kept the first 50 songs of an unfinished playlist and replaced a newly disliked song in position 51.
 
 In a separate trial with the 5.2.0 download, the simulated website returned 35 clear ratings for the first 50 songs and left 15 unclear. It accepted all 50 but omitted the playlist contents on the first read. MMRPGS waited two seconds, checked again and confirmed all 50. It added the other 39 groups and verified 2,000 songs in order, all in one playlist.
 
