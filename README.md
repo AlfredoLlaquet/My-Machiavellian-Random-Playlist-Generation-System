@@ -756,6 +756,7 @@ The Firefox tests run a real browser and the Python helper against a simulated Y
 
 | Version and system | Results |
 | --- | --- |
+| 5.3.2 on Debian 13 | Node.js 20 and 24 each passed 244 JavaScript tests and produced the same ZIP. All 66 Python tests passed, including the upgrade from 5.3.1 and the large collection test. All three simulations passed in Firefox 153.5.1 ESR from source and from the extracted ZIP. FreeBSD testing remains outstanding for this version. |
 | 5.3.1 on Debian 13 | All 232 JavaScript tests and 65 regular Python tests passed, including the upgrade from 5.3.0. The extracted ZIP passed all three Firefox simulations. |
 | 5.3.0 on FreeBSD 14.5 and Debian 13 | Both systems passed the same 232 JavaScript and 65 regular Python tests. All three simulations passed from source and from the extracted ZIP in Firefox 162.0.2 on FreeBSD and Firefox 153.5.1 ESR on Debian. |
 | 5.3.0 on FreeBSD 15.2 | All 65 regular Python tests passed, including the upgrade from 5.2.0. The extracted ZIP passed the dashboard test in Firefox 162.0.2. |
@@ -797,13 +798,13 @@ The tests also exposed a peculiarity of the UFS file system on FreeBSD. In trial
 
 The [large database test](tests/test_database.py) creates 341 playlists of synthetic songs and stops after saving the first 340. It reopens the database, resumes the last playlist and processes 153,450 album credits. The point of stopping so close to the end is to find out whether the helper can pick up where it left off without going through a million and a half songs again.
 
-Both versions below passed all 30 database tests on Debian 13. The completed database occupied 821,366,784 bytes in each case.
+The three versions below passed the large database test on Debian 13. The completed database occupied 821,366,784 bytes in each case.
 
-| Operation | 5.3.0 with Python 3.12.16 | 5.2.0 on a QEMU desktop with Python 3.13.5 and SQLite 3.46.1 |
-| --- | ---: | ---: |
-| Save the playlists | 47.85 seconds | 1,002.92 seconds |
-| Save the album credits | 42.72 seconds | 2,038.66 seconds |
-| Reopen the catalog and resume the last playlist | 0.003 seconds | 0.093 seconds |
+| Operation | 5.3.2 with Python 3.12.16 | 5.3.0 with Python 3.12.16 | 5.2.0 on a QEMU desktop with Python 3.13.5 and SQLite 3.46.1 |
+| --- | ---: | ---: | ---: |
+| Save the playlists | 53.98 seconds | 47.85 seconds | 1,002.92 seconds |
+| Save the album credits | 193.36 seconds | 42.72 seconds | 2,038.66 seconds |
+| Reopen the catalog and resume the last playlist | 0.013 seconds | 0.003 seconds | 0.093 seconds |
 
 The two environments differed. You can’t attribute the difference in times to the change in MMRPGS version alone.
 
